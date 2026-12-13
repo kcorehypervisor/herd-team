@@ -15,10 +15,10 @@ let
     ;
 
   defaultModels = {
-    designer = "opus-4.5";
+    designer = "opus-5.5";
     programmer = "deepseek/deepseek-v4-pro";
-    verifier = "gemini-4-hydrogen-high";
-    coordinator = "opus-4.5";
+    verifier = "gemini-4-neon-high";
+    coordinator = "opus-5.5";
   };
 
   defaultProviders = {

@@ -20,11 +20,11 @@ herd-team.url = "github:kcorehypervisor/herd-team";
 imports = [ inputs.herd-team.nixosModules.default ];
 services.herd-team = {
   enable = true;
-  user = "rtacconi";
-  home = "/home/rtacconi";
+  user = "user";
+  home = "/home/user";
   server = {
     enable = true;
-    bindAddress = "192.168.40.10";
+    bindAddress = "127.0.0.1";
     port = 4096;
   };
 };
@@ -42,12 +42,12 @@ Put `herdr` on `PATH` (nixpkgs `herdr` 0.9.0) and start a herdr server.
 
 | Work | herdr kind | Default |
 | --- | --- | --- |
-| Anthropic | `claude` | Claude CLI **Opus 4.5** |
+| Anthropic | `claude` | Claude CLI **Opus 5.5** |
 | OpenAI | `codex` | Codex CLI **Sol** |
 | DeepSeek / local Qwen | `opencode` | DeepSeek V4 Pro or `ml350/qwen25-coder-14b` |
-| Gemini | `agy` | Antigravity CLI **Gemini 4 Hydrogen (high)** |
+| Gemini | `agy` | Antigravity CLI **Gemini 4 Neon (high)** |
 
-Pipeline: designer = Claude CLI **Opus 4.5**. Programmer = OpenCode **DeepSeek**. Verifier = Antigravity CLI **Gemini 4 Hydrogen (high)**. Coordinator = Claude CLI Opus 4.5. Do not run Opus or Sol through OpenCode.
+Pipeline: designer = Claude CLI **Opus 5.5**. Programmer = OpenCode **DeepSeek V4 Pro**. Verifier = Antigravity CLI **Gemini 4 Neon (high)**. Coordinator = Claude CLI **Opus 5.5**. Claude and Antigravity start in auto mode. Do not run Opus or Sol through OpenCode.
 
 Skills are recipes. Memory (`memory/shared.md`) is harness quirks. They are not substitutes.
 
@@ -60,7 +60,7 @@ nix profile install github:kcorehypervisor/herd-team
 ### Auth
 
 ```bash
-claude auth login     # Opus 4.5 via Claude CLI
+claude auth login     # Opus 5.5 via Claude CLI
 codex                 # Sol via Codex CLI
 agy                   # Antigravity CLI (Google)
 export DEEPSEEK_API_KEY=...   # OpenCode programmer
@@ -74,8 +74,8 @@ See [examples/opencode.jsonc](examples/opencode.jsonc). It has no secrets and no
 
 ```bash
 # workspace of company repos
-ht ws new /mnt/data/dev/acme --name acme
-cd /mnt/data/dev/acme
+ht ws new /home/user/dev/acme --name acme
+cd /home/user/dev/acme
 ht project new api
 cd api
 
@@ -94,13 +94,13 @@ ht status
 ht clean <slug>
 ```
 
-Default workspace root on this machine: `/mnt/data/dev`.
+The examples use `/home/user/dev`. Set `WORKSPACE_ROOT` in `team.conf` for another directory.
 
 ## Lifecycle
 
 1. Coordinator writes `.herd/plan.json` and waits for `.herd/plan.approved`.
 2. Ready nodes (dependencies merged onto `BASE_BRANCH`) start together.
-3. Each feature gets a `/tmp/herd-team/<run>/<slug>` clone from current main.
+3. Each feature gets a `/mnt/data/tmp/herd-team/<timestamp>/<slug>` clone from current main. Pass `--branch health` when the description is a long sentence.
 4. Three herdr panes: designer → programmer → adversarial verifier.
 5. Progress is files under `.herd/`, never parsed from `agent read`.
 6. On `VERDICT: PASS` + `CERTAINTY: 100`, the script approves and merges the PR.
@@ -136,7 +136,7 @@ sequenceDiagram
   participant Designer
   participant Programmer
   participant Verifier
-  Script->>Git: clone local into /tmp, branch feat/slug from main
+  Script->>Git: clone into /mnt/data/tmp, branch feat/slug from main
   Script->>Herdr: workspace create and two pane splits
   Script->>Herdr: agent start designer, programmer, verifier
   Script->>Designer: read .herd/tasks/design.md
@@ -215,9 +215,9 @@ Important keys: `BASE_BRANCH`, `MAX_ROUNDS`, `MAX_PARALLEL` (0 = whole wave), `B
 
 Programmer and verifier must differ in kind, model, or args.
 
-## Workspace rules on `/mnt/data/dev`
+## Workspace rules
 
-OpenCode does not load a parent `AGENTS.md` above a repo outside `$HOME`. herd-team writes an absolute `instructions` entry in the gitignored `.herd/opencode/<role>.json` pointing at `/mnt/data/dev/<workspace>/AGENTS.md`. Company repos never get a `../WORKSPACE.md` path. A `workspace-rules` skill is also installed for interactive sessions.
+OpenCode does not load a parent `AGENTS.md` above a repo outside `$HOME`. herd-team writes an absolute `instructions` entry in the gitignored `.herd/opencode/<role>.json` pointing at the workspace file, for example `/home/user/dev/acme/AGENTS.md`. Company repos never get a `../WORKSPACE.md` path. A `workspace-rules` skill is also installed for interactive sessions.
 
 ## Commands
 

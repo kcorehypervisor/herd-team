@@ -74,13 +74,13 @@
               programs.herd-team = {
                 enable = true;
                 models = {
-                  designer = "opus-4.5";
+                  designer = "opus-5.5";
                   programmer = "deepseek/deepseek-v4-pro";
-                  verifier = "gemini-4-hydrogen-high";
-                  coordinator = "opus-4.5";
+                  verifier = "gemini-4-neon-high";
+                  coordinator = "opus-5.5";
                 };
                 workspaces.acme = {
-                  path = "/mnt/data/dev/acme";
+                  path = "/home/user/dev/acme";
                   repos = [
                     {
                       url = "git@example.com:acme/api.git";

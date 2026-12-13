@@ -215,7 +215,7 @@ cmd_project_adopt() {
     esac
   done
   path="$(canonical_path "${path}")"
-  [[ -d "${path}/.git" ]] || die "not a git repo: ${path}"
+  git -C "${path}" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not a git repo: ${path}"
   require_cmd git
 
   local default_branch
@@ -228,7 +228,20 @@ cmd_project_adopt() {
     return 0
   fi
 
-  git -C "${path}" checkout -B chore/herd-team-adopt
+  local branch="chore/herd-team-adopt"
+  local checkout_err
+  checkout_err="$(mktemp)"
+  if ! git -C "${path}" checkout -B "${branch}" 2>"${checkout_err}"; then
+    if grep -q 'already used by worktree' "${checkout_err}"; then
+      branch="chore/herd-team-adopt-$(basename "${path}")"
+      git -C "${path}" checkout -B "${branch}"
+    else
+      cat "${checkout_err}" >&2
+      rm -f "${checkout_err}"
+      die "checkout ${branch} failed in ${path}"
+    fi
+  fi
+  rm -f "${checkout_err}"
   seed_project_files "${path}"
 
   local proposed=""

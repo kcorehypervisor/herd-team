@@ -4,10 +4,10 @@
 feature_clone_dir() {
   local run_id="$1"
   local slug="$2"
-  printf '/tmp/herd-team/%s/%s\n' "${run_id}" "${slug}"
+  printf '/mnt/data/tmp/herd-team/%s/%s\n' "${run_id}" "${slug}"
 }
 
-# Claude Code asks to trust each new directory. A /tmp clone would block the
+# Claude Code asks to trust each new directory. A fresh clone would block the
 # designer on that dialog, and herdr reports the dialog as blocked.
 trust_claude_dir() {
   local dir="$1"
@@ -43,8 +43,15 @@ prepare_feature_clone() {
       die "rebase conflict for ${slug}"
     fi
   else
-    git clone --local "${project_root}" "${clone}" >/dev/null 2>&1 \
-      || die "git clone failed for ${slug}"
+    # --local hardlinks the object store. That fails with
+    # "Invalid cross-device link" when the clone is not on the
+    # project filesystem. Copy the objects instead.
+    if [[ -e "${clone}" ]]; then
+      rm -rf "${clone}"
+    fi
+    if ! git clone --no-hardlinks "${project_root}" "${clone}" >/dev/null; then
+      die "git clone failed for ${slug}"
+    fi
     git -C "${clone}" fetch origin "${BASE_BRANCH}" >/dev/null 2>&1 || true
     local base_ref="origin/${BASE_BRANCH}"
     if ! git -C "${clone}" rev-parse --verify "${base_ref}" >/dev/null 2>&1; then
@@ -265,7 +272,7 @@ run_feature_pipeline() {
   local run_id
   run_id="$(read_meta "${project_root}" "${slug}" "run-id")"
   if [[ -z "${run_id}" ]]; then
-    run_id="$(date +%Y%m%dT%H%M%S)-${slug}"
+    run_id="$(date +%Y%m%dT%H%M%S)"
     write_meta "${project_root}" "${slug}" "run-id" "${run_id}"
   fi
 

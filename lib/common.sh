@@ -59,6 +59,7 @@ slugify() {
   local slug
   slug="$(printf '%s' "${text}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//; s/-+/-/g')"
   slug="${slug:0:48}"
+  slug="${slug%-}"
   [[ -n "${slug}" ]] || slug="feature"
   printf '%s\n' "${slug}"
 }

@@ -163,7 +163,7 @@ test_rebase_conflict() {
   make_project "${proj}"
   load_config "${proj}"
   local run_id="rebase-test-$$" slug="conflict" clone
-  rm -rf "/tmp/herd-team/${run_id}"
+  rm -rf "/mnt/data/tmp/herd-team/${run_id}"
   clone="$(prepare_feature_clone "${proj}" "${slug}" "${run_id}")"
   # Diverge clone and origin/main on the same file.
   printf 'clone side\n' >"${clone}/README.md"
@@ -201,10 +201,10 @@ test_feature_pass_round1() {
     || fail "programmer kind"
   grep -E 'agent start v-add-hello --kind agy' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
     || fail "verifier kind"
-  grep -E 'agent start d-add-hello --kind claude .* -- --model claude-opus-4-5' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
-    || fail "designer claude-opus-4-5 argv"
-  grep -E 'agent start v-add-hello --kind agy .* -- --model gemini-4-hydrogen-high' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
-    || fail "verifier gemini-4-hydrogen-high argv"
+  grep -E 'agent start d-add-hello --kind claude .* -- --model claude-opus-5-5 --permission-mode auto' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+    || fail "designer claude-opus-5-5 auto argv"
+  grep -E 'agent start v-add-hello --kind agy .* -- --model gemini-4-neon-high --mode auto' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+    || fail "verifier gemini-4-neon-high auto argv"
   local clone
   clone="$(cat "${proj}/.herd/runs/add-hello/clone")"
   [[ ! -f "${clone}/.herd/opencode/designer.json" ]] || fail "designer should not get OPENCODE_CONFIG"

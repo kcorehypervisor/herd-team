@@ -26,23 +26,35 @@ cmd_coordinate() {
     BASE "${BASE_BRANCH}" \
     WORKSPACE_AGENTS "${workspace_agents:-none}"
 
-  local label
-  label="coordinate-$(slugify "${goal}")"
-  label="${label:0:40}"
-  local created root_pane c_name
-  created="$(herdr_workspace_create "${project_root}" "${label}")"
-  root_pane="$(printf '%s\n' "${created}" | extract_root_pane)"
-  c_name="$(agent_name c "$(slugify "${goal}")")"
-  herdr_agent_start_role coordinator "${c_name}" "${root_pane}"
-  herdr_agent_prompt_wait "${c_name}" "Read and follow .herd/tasks/coordinate.md" "$(role_timeout coordinator)"
-
-  local plan
+  local plan c_name=""
   plan="$(plan_file "${project_root}")"
-  wait_for_file "${project_root}" "plan" "coordinator" "${plan}" "${BLOCK_WAIT}"
-  validate_plan "${plan}"
+  # ht is the process that watches plan.approved. If that process already
+  # exited, the coordinator pane cannot see the file. A later ht coordinate
+  # with both files present starts the herdr feature panes and does not
+  # ask the coordinator to spawn its own subagents.
+  if [[ -f "${plan}" && -f "${project_root}/.herd/plan.approved" ]]; then
+    validate_plan "${plan}"
+    info "approved plan at ${plan}; starting herdr features"
+  else
+    local label
+    label="coordinate-$(slugify "${goal}")"
+    label="${label:0:40}"
+    # The coordinator runs in the project itself. Claude blocks on the trust
+    # dialog there, and herdr then reports the agent as blocked.
+    trust_claude_dir "${project_root}"
+    local created root_pane
+    created="$(herdr_workspace_create "${project_root}" "${label}")"
+    root_pane="$(printf '%s\n' "${created}" | extract_root_pane)"
+    c_name="$(agent_name c "$(slugify "${goal}")")"
+    herdr_agent_start_role coordinator "${c_name}" "${root_pane}"
+    herdr_agent_prompt_wait "${c_name}" "Read and follow .herd/tasks/coordinate.md" "$(role_timeout coordinator)"
 
-  info "plan ready at ${plan}. Approve by creating .herd/plan.approved"
-  wait_for_file "${project_root}" "plan" "plan-approval" "${project_root}/.herd/plan.approved" "${BLOCK_WAIT}"
+    wait_for_file "${project_root}" "plan" "coordinator" "${plan}" "${BLOCK_WAIT}"
+    validate_plan "${plan}"
+
+    info "plan ready at ${plan}. Approve by creating .herd/plan.approved"
+    wait_for_file "${project_root}" "plan" "plan-approval" "${project_root}/.herd/plan.approved" "${BLOCK_WAIT}"
+  fi
 
   # Wave loop
   while true; do
@@ -137,6 +149,11 @@ cmd_coordinate() {
         rc=1
       fi
     done
+
+    if [[ "${rc}" -ne 0 && -z "${c_name}" ]]; then
+      info "a feature failed"
+      return 1
+    fi
 
     if [[ "${rc}" -ne 0 ]]; then
       info "a feature failed; prompting coordinator to rescope pending nodes"

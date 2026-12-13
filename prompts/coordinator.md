@@ -18,5 +18,8 @@ Write `.herd/plan.json` with this shape:
 
 Also write `.herd/plan.md` for a human reader.
 Never write product code.
+Do not spawn subagents, background agents, or the Task tool.
+Do not start feature work. Stop when the two plan files exist.
+`ht` opens herdr panes after a person creates `.herd/plan.approved`.
 Independent features must name disjoint areas.
 If B needs A's unmerged code, either merge them into one node or set `depends_on`.

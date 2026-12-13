@@ -109,7 +109,29 @@ herdr_agent_prompt_wait() {
   local text="$2"
   local timeout="$3"
   timeout="$(clamp_herdr_timeout "${timeout}")"
-  herdr agent prompt "${target}" "${text}" --wait --timeout "${timeout}" >/dev/null
+  # herdr requires a working/blocked state within 5s of submit. A Claude
+  # splash eats the Enter, the text sits in the composer, and the status
+  # stays idle. Submit that line, then retry.
+  local attempt=0
+  local err=""
+  while (( attempt < 4 )); do
+    if err="$(herdr agent prompt "${target}" "${text}" --wait --timeout "${timeout}" 2>&1)"; then
+      return 0
+    fi
+    if [[ "${err}" != *agent_prompt_stalled* ]]; then
+      printf '%s\n' "${err}" >&2
+      return 1
+    fi
+    herdr agent send-keys "${target}" Enter >/dev/null 2>&1 || true
+    if herdr agent wait "${target}" --until working --until blocked --timeout 8000 >/dev/null 2>&1; then
+      herdr agent wait "${target}" --until idle --until done --until blocked --timeout "${timeout}" >/dev/null
+      return $?
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+  done
+  printf '%s\n' "${err}" >&2
+  return 1
 }
 
 herdr_agent_list() {

@@ -41,7 +41,7 @@ New pane id: `.result.pane.pane_id` (skill path; schema also has `pane_info`).
 ### `worktree create` / `worktree remove`
 
 Present in herdr 0.9.0. **herd-team does not use them.** Features use
-`git clone --local` into `/tmp` instead.
+`git clone --no-hardlinks` into `/mnt/data/tmp/herd-team` instead.
 
 ```
 herdr worktree create [--workspace ID | --cwd PATH] [--branch NAME]
@@ -62,10 +62,10 @@ Kinds on 0.9.0 include: `pi`, `claude`, `codex`, `gemini`, `cursor`,
 `kimi`, `kiro`, `droid`, `amp`, `grok`, `hermes`, `kilo`, `qodercli`,
 `qwen`, `maki`, `muse`.
 
-Defaults: designer `--kind claude -- --model claude-opus-4-5`;
-verifier `--kind agy -- --model gemini-4-hydrogen-high --mode accept-edits`;
+Defaults: designer `--kind claude -- --model claude-opus-5-5 --permission-mode auto`;
+verifier `--kind agy -- --model gemini-4-neon-high --mode auto`;
 programmer `--kind opencode` (DeepSeek or local Qwen). Coordinator is
-Claude CLI Opus 4.5. Codex is `--kind codex` (`sol`). Google is `--kind
+Claude CLI Opus 5.5 with `--permission-mode auto`. Codex is `--kind codex` (`sol`). Google is `--kind
 agy` (Antigravity CLI, command `agy`). Allowed kinds: `claude`, `codex`, `opencode`, `agy`, `grok`.
 
 Names: `[a-z][a-z0-9_-]{0,31}`, unique among live agents.
