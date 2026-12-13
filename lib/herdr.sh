@@ -51,6 +51,25 @@ herdr_agent_start() {
   fi
 }
 
+herdr_agent_start_role() {
+  local role="$1"
+  local name="$2"
+  local pane="$3"
+  local kind timeout raw
+  kind="$(role_kind "${role}")"
+  timeout="$(role_timeout "${role}")"
+  raw="$(role_start_argv "${role}")"
+  local -a extra=()
+  if [[ -n "${raw}" ]]; then
+    # Intentional word-split of configured argv (e.g. "opus" or "sol").
+    # shellcheck disable=SC2206
+    extra=(${raw})
+    herdr_agent_start "${name}" "${kind}" "${pane}" "${timeout}" "${extra[@]}" >/dev/null
+  else
+    herdr_agent_start "${name}" "${kind}" "${pane}" "${timeout}" >/dev/null
+  fi
+}
+
 herdr_agent_prompt_wait() {
   local target="$1"
   local text="$2"

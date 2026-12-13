@@ -15,10 +15,10 @@ let
     ;
 
   defaultModels = {
-    designer = "claude-agent/opus";
+    designer = "opus-4.5";
     programmer = "deepseek/deepseek-v4-pro";
-    verifier = "claude-agent/opus";
-    coordinator = "claude-agent/opus";
+    verifier = "opus-4.5";
+    coordinator = "opus-4.5";
   };
 
   defaultProviders = {
@@ -64,39 +64,6 @@ let
         };
       };
     };
-    # OpenAI Platform API (Codex models when keyed that way). Prefer
-    # `opencode auth login` + ChatGPT for subscription Codex usage.
-    openai = {
-      npm = "@ai-sdk/openai";
-      name = "OpenAI";
-      options = {
-        apiKey = "{env:OPENAI_API_KEY}";
-      };
-      models = {
-        "gpt-5.2-codex" = {
-          name = "GPT 5.2 Codex";
-        };
-        "gpt-5.1-codex" = {
-          name = "GPT 5.1 Codex";
-        };
-      };
-    };
-    xai = {
-      npm = "@ai-sdk/openai-compatible";
-      name = "xAI";
-      options = {
-        baseURL = "https://api.x.ai/v1";
-        apiKey = "{env:XAI_API_KEY}";
-      };
-      models = {
-        "grok-4" = {
-          name = "Grok 4";
-        };
-        "grok-3" = {
-          name = "Grok 3";
-        };
-      };
-    };
   };
 
   skillDirs = {
@@ -107,49 +74,35 @@ let
     pr-writer = ../skills/pr-writer;
   };
 
+  allSkills = skillDirs // cfg.skills;
+
+  rulesFile =
+    if cfg.agentsFile != null then
+      cfg.agentsFile
+    else if cfg.agentsText != null then
+      pkgs.writeText "herd-team-AGENTS.md" cfg.agentsText
+    else
+      ../rules/AGENTS.md;
+
+  memoryFile = ../memory/shared.md;
+
   opencodeJson = pkgs.writeText "herd-team-opencode.json" (
     builtins.toJSON (
       {
         "$schema" = "https://opencode.ai/config.json";
-        model = cfg.models.designer;
+        model = cfg.models.programmer;
         permission = "allow";
         provider = cfg.providers;
         agents = {
-          designer = {
-            description = "herd-team designer";
-            model = cfg.models.designer;
-          };
           programmer = {
-            description = "herd-team programmer";
+            description = "herd-team programmer (DeepSeek or local Qwen)";
             model = cfg.models.programmer;
-          };
-          verifier = {
-            description = "herd-team adversarial verifier";
-            model = cfg.models.verifier;
-          };
-          coordinator = {
-            description = "herd-team coordinator";
-            model = cfg.models.coordinator;
           };
         };
       }
       // lib.optionalAttrs (cfg.mcp != { }) { mcp = cfg.mcp; }
     )
   );
-
-  agentsMd =
-    if cfg.agentsText != null then
-      pkgs.writeText "herd-team-AGENTS.md" cfg.agentsText
-    else if cfg.agentsFile != null then
-      cfg.agentsFile
-    else
-      pkgs.writeText "herd-team-AGENTS.md" ''
-        # herd-team global OpenCode rules
-
-        - Prefer evidence before the first edit.
-        - Do not weaken adversarial tests to get green.
-        - Ask when a requirement has two reasonable readings.
-      '';
 
   workspaceManifest =
     name: ws:
@@ -162,6 +115,21 @@ let
         path = r.name;
       }) ws.repos;
     });
+
+  skillHomeFiles = lib.concatMapAttrs (
+    name: dir:
+    let
+      src = "${dir}/SKILL.md";
+    in
+    {
+      ".config/herd-team/skills/${name}/SKILL.md".source = src;
+      ".config/opencode/skills/${name}/SKILL.md".source = src;
+      ".claude/skills/${name}/SKILL.md".source = src;
+      ".codex/skills/${name}/SKILL.md".source = src;
+      ".gemini/skills/${name}/SKILL.md".source = src;
+      ".agents/skills/${name}/SKILL.md".source = src;
+    }
+  ) allSkills;
 in
 {
   options.programs.herd-team = {
@@ -176,19 +144,19 @@ in
     installCliTools = mkOption {
       type = types.bool;
       default = true;
-      description = "Also install claude-code, codex, grok-cli, and the pinned opencode into the user profile";
+      description = "Install claude-code, codex, gemini-cli, grok-cli, and pinned opencode";
     };
 
     models = mkOption {
       type = types.attrsOf types.str;
       default = defaultModels;
-      description = "Role to OpenCode model map";
+      description = "Role to model map. OpenCode JSON only uses programmer.";
     };
 
     providers = mkOption {
       type = types.attrs;
       default = defaultProviders;
-      description = "OpenCode provider definitions written to ~/.config/opencode/opencode.json";
+      description = "OpenCode providers (DeepSeek here; host adds local Qwen)";
     };
 
     mcp = mkOption {
@@ -200,13 +168,13 @@ in
     agentsText = mkOption {
       type = types.nullOr types.str;
       default = null;
-      description = "Contents of ~/.config/opencode/AGENTS.md";
+      description = "Override contents of the canonical rules file";
     };
 
     agentsFile = mkOption {
       type = types.nullOr types.path;
       default = null;
-      description = "Path whose contents become ~/.config/opencode/AGENTS.md";
+      description = "Override path for the canonical rules file";
     };
 
     skills = mkOption {
@@ -235,7 +203,7 @@ in
         }
       );
       default = { };
-      description = "Declarative workspace manifests. Cloning happens via herd-team ws sync.";
+      description = "Declarative workspace manifests. Cloning happens via ht ws sync.";
     };
   };
 
@@ -246,26 +214,30 @@ in
         pkgs.opencode
         pkgs.claude-code
         pkgs.codex
+        pkgs.gemini-cli
         pkgs.grok-cli
       ];
 
     home.sessionVariables.OPENCODE_CLAUDE_PATH = lib.getExe pkgs.claude-code;
 
-    # Symlink individual files only — never the whole opencode directory.
-    xdg.configFile = {
-      "opencode/AGENTS.md".source = agentsMd;
-      "opencode/opencode.json".source = opencodeJson;
-      "herd-team/team.conf".source = ../team.conf;
+    home.file = {
+      ".config/herd-team/rules/AGENTS.md".source = rulesFile;
+      ".config/herd-team/memory/shared.md".source = memoryFile;
+      ".config/herd-team/team.conf".source = ../team.conf;
+      ".config/opencode/AGENTS.md".source = rulesFile;
+      ".config/opencode/memory/shared.md".source = memoryFile;
+      ".config/opencode/opencode.json".source = opencodeJson;
+      ".claude/CLAUDE.md".source = rulesFile;
+      ".claude/memory/shared.md".source = memoryFile;
+      ".codex/AGENTS.md".source = rulesFile;
+      ".codex/memory/shared.md".source = memoryFile;
+      ".gemini/GEMINI.md".source = rulesFile;
+      ".gemini/memory/shared.md".source = memoryFile;
     }
-    // lib.mapAttrs' (
-      name: dir:
-      lib.nameValuePair "opencode/skills/${name}/SKILL.md" {
-        source = "${dir}/SKILL.md";
-      }
-    ) (skillDirs // cfg.skills)
+    // skillHomeFiles
     // lib.mapAttrs' (
       name: ws:
-      lib.nameValuePair "herd-team/workspaces/${name}.json" {
+      lib.nameValuePair ".config/herd-team/workspaces/${name}.json" {
         source = workspaceManifest name ws;
       }
     ) cfg.workspaces;

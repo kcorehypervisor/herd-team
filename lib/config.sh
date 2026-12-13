@@ -12,22 +12,33 @@ herd_team_set_defaults() {
   TEST_CMD="${TEST_CMD:-}"
   WORKSPACE_ROOT="${WORKSPACE_ROOT:-/mnt/data/dev}"
   WS_SCAN_DEPTH="${WS_SCAN_DEPTH:-1}"
-  DESIGNER_KIND="${DESIGNER_KIND:-opencode}"
-  DESIGNER_MODEL="${DESIGNER_MODEL:-claude-agent/opus}"
-  DESIGNER_ARGS="${DESIGNER_ARGS:-}"
+  ALLOWED_KINDS="${ALLOWED_KINDS:-claude,codex,opencode,gemini,grok}"
+  DESIGNER_KIND="${DESIGNER_KIND:-claude}"
+  DESIGNER_MODEL="${DESIGNER_MODEL:-opus-4.5}"
+  DESIGNER_ARGS="${DESIGNER_ARGS:-"--model opus-4.5"}"
   DESIGNER_TIMEOUT="${DESIGNER_TIMEOUT:-600000}"
   PROGRAMMER_KIND="${PROGRAMMER_KIND:-opencode}"
   PROGRAMMER_MODEL="${PROGRAMMER_MODEL:-deepseek/deepseek-v4-pro}"
   PROGRAMMER_ARGS="${PROGRAMMER_ARGS:-}"
   PROGRAMMER_TIMEOUT="${PROGRAMMER_TIMEOUT:-900000}"
-  VERIFIER_KIND="${VERIFIER_KIND:-opencode}"
-  VERIFIER_MODEL="${VERIFIER_MODEL:-claude-agent/opus}"
-  VERIFIER_ARGS="${VERIFIER_ARGS:-}"
+  VERIFIER_KIND="${VERIFIER_KIND:-claude}"
+  VERIFIER_MODEL="${VERIFIER_MODEL:-opus-4.5}"
+  VERIFIER_ARGS="${VERIFIER_ARGS:-"--model opus-4.5"}"
   VERIFIER_TIMEOUT="${VERIFIER_TIMEOUT:-600000}"
-  COORDINATOR_KIND="${COORDINATOR_KIND:-opencode}"
-  COORDINATOR_MODEL="${COORDINATOR_MODEL:-claude-agent/opus}"
-  COORDINATOR_ARGS="${COORDINATOR_ARGS:-}"
+  COORDINATOR_KIND="${COORDINATOR_KIND:-claude}"
+  COORDINATOR_MODEL="${COORDINATOR_MODEL:-opus-4.5}"
+  COORDINATOR_ARGS="${COORDINATOR_ARGS:-"--model opus-4.5"}"
   COORDINATOR_TIMEOUT="${COORDINATOR_TIMEOUT:-600000}"
+  CODEX_KIND="${CODEX_KIND:-codex}"
+  CODEX_MODEL="${CODEX_MODEL:-sol}"
+  CODEX_ARGS="${CODEX_ARGS:-sol}"
+  GEMINI_KIND="${GEMINI_KIND:-gemini}"
+  GEMINI_MODEL="${GEMINI_MODEL:-}"
+  GEMINI_ARGS="${GEMINI_ARGS:-}"
+  GROK_KIND="${GROK_KIND:-grok}"
+  GROK_MODEL="${GROK_MODEL:-}"
+  GROK_ARGS="${GROK_ARGS:-}"
+  OPENCODE_QWEN_MODEL="${OPENCODE_QWEN_MODEL:-ml350/qwen25-coder-14b}"
   MERGE_POLL_INTERVAL="${MERGE_POLL_INTERVAL:-30}"
   HUMAN_REVIEW_POLL_INTERVAL="${HUMAN_REVIEW_POLL_INTERVAL:-60}"
 }
@@ -69,6 +80,15 @@ load_config() {
   if [[ "${PROGRAMMER_KIND}" == "${VERIFIER_KIND}" && "${PROGRAMMER_MODEL}" == "${VERIFIER_MODEL}" && "${PROGRAMMER_ARGS}" == "${VERIFIER_ARGS}" ]]; then
     die "programmer and verifier must differ (kind/model/args)"
   fi
+
+  local role kind
+  for role in designer programmer verifier coordinator; do
+    kind="$(role_kind "${role}")"
+    case ",${ALLOWED_KINDS}," in
+      *",${kind},"*) ;;
+      *) die "role ${role} uses kind ${kind} which is not in ALLOWED_KINDS=${ALLOWED_KINDS}" ;;
+    esac
+  done
 }
 
 role_model() {
@@ -113,4 +133,15 @@ role_args() {
     coordinator) printf '%s\n' "${COORDINATOR_ARGS}" ;;
     *) die "unknown role: ${role}" ;;
   esac
+}
+
+role_start_argv() {
+  local role="$1"
+  local kind raw
+  kind="$(role_kind "${role}")"
+  raw="$(role_args "${role}")"
+  if [[ -z "${raw}" && "${kind}" != "opencode" ]]; then
+    raw="$(role_model "${role}")"
+  fi
+  printf '%s\n' "${raw}"
 }

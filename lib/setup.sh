@@ -1,41 +1,48 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 
+link_global_harness_files() {
+  local canon="${HOME}/.config/herd-team"
+  local skill
+  symlink_safe "${canon}/rules/AGENTS.md" "${HOME}/.config/opencode/AGENTS.md"
+  symlink_safe "${canon}/rules/AGENTS.md" "${HOME}/.claude/CLAUDE.md"
+  symlink_safe "${canon}/rules/AGENTS.md" "${HOME}/.codex/AGENTS.md"
+  symlink_safe "${canon}/rules/AGENTS.md" "${HOME}/.gemini/GEMINI.md"
+
+  symlink_safe "${canon}/memory/shared.md" "${HOME}/.config/opencode/memory/shared.md"
+  symlink_safe "${canon}/memory/shared.md" "${HOME}/.claude/memory/shared.md"
+  symlink_safe "${canon}/memory/shared.md" "${HOME}/.codex/memory/shared.md"
+  symlink_safe "${canon}/memory/shared.md" "${HOME}/.gemini/memory/shared.md"
+
+  for skill in designer programmer adversarial-verifier coordinator pr-writer; do
+    symlink_safe "${canon}/skills/${skill}/SKILL.md" "${HOME}/.config/opencode/skills/${skill}/SKILL.md"
+    symlink_safe "${canon}/skills/${skill}/SKILL.md" "${HOME}/.claude/skills/${skill}/SKILL.md"
+    symlink_safe "${canon}/skills/${skill}/SKILL.md" "${HOME}/.codex/skills/${skill}/SKILL.md"
+    symlink_safe "${canon}/skills/${skill}/SKILL.md" "${HOME}/.gemini/skills/${skill}/SKILL.md"
+    symlink_safe "${canon}/skills/${skill}/SKILL.md" "${HOME}/.agents/skills/${skill}/SKILL.md"
+  done
+}
+
 cmd_setup_global() {
-  local dest="${HOME}/.config/opencode"
-  mkdir -p "${dest}/skills"
+  local dest="${HOME}/.config/herd-team"
+  mkdir -p "${dest}/skills" "${dest}/rules" "${dest}/memory"
+
+  copy_file_safe "${HERD_TEAM_ROOT}/rules/AGENTS.md" "${dest}/rules/AGENTS.md"
+  copy_file_safe "${HERD_TEAM_ROOT}/memory/shared.md" "${dest}/memory/shared.md"
   local src
   for src in designer programmer adversarial-verifier coordinator pr-writer; do
-    mkdir -p "${dest}/skills/${src}"
-    if is_nix_store_symlink "${dest}/skills/${src}/SKILL.md"; then
-      info "refuse to overwrite Nix symlink ${dest}/skills/${src}/SKILL.md"
-      continue
-    fi
     copy_file_safe "${HERD_TEAM_ROOT}/skills/${src}/SKILL.md" "${dest}/skills/${src}/SKILL.md"
   done
+  copy_file_safe "${HERD_TEAM_ROOT}/team.conf" "${dest}/team.conf"
 
-  if is_nix_store_symlink "${dest}/AGENTS.md"; then
-    info "refuse to overwrite Nix symlink ${dest}/AGENTS.md"
+  if is_nix_store_symlink "${HOME}/.config/opencode/opencode.json"; then
+    info "refuse to overwrite Nix symlink ${HOME}/.config/opencode/opencode.json"
+  elif [[ -e "${HOME}/.config/opencode/opencode.json" && "${FORCE}" -ne 1 ]]; then
+    info "skip existing ${HOME}/.config/opencode/opencode.json"
   else
-    write_file_safe "${dest}/AGENTS.md" "$(cat <<'EOF'
-# herd-team global OpenCode rules
-
-- Prefer evidence before the first edit.
-- Do not weaken adversarial tests to get green.
-- Ask when a requirement has two reasonable readings.
-EOF
-)"
+    copy_file_safe "${HERD_TEAM_ROOT}/examples/opencode.jsonc" "${HOME}/.config/opencode/opencode.jsonc"
   fi
 
-  if is_nix_store_symlink "${dest}/opencode.json"; then
-    info "refuse to overwrite Nix symlink ${dest}/opencode.json"
-  elif [[ -e "${dest}/opencode.json" && "${FORCE}" -ne 1 ]]; then
-    info "skip existing ${dest}/opencode.json"
-  else
-    copy_file_safe "${HERD_TEAM_ROOT}/examples/opencode.jsonc" "${dest}/opencode.jsonc"
-  fi
-
-  mkdir -p "${HOME}/.config/herd-team"
-  copy_file_safe "${HERD_TEAM_ROOT}/team.conf" "${HOME}/.config/herd-team/team.conf"
+  link_global_harness_files
   info "global setup complete"
 }

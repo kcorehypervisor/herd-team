@@ -3,7 +3,7 @@
 
 cmd_coordinate() {
   local goal="${1:-}"
-  [[ -n "${goal}" ]] || die "usage: herd-team coordinate \"<goal>\""
+  [[ -n "${goal}" ]] || die "usage: ht coordinate \"<goal>\""
   local project_root
   project_root="$(find_project_root)" || die "not inside a git project"
   load_config "${project_root}"
@@ -16,12 +16,15 @@ cmd_coordinate() {
     [[ -f "${workspace_root}/AGENTS.md" ]] && workspace_agents="${workspace_root}/AGENTS.md"
   fi
 
-  write_role_opencode_config "${project_root}" coordinator "$(role_model coordinator)" "${workspace_agents}" >/dev/null
-  cp "${project_root}/.herd/opencode/coordinator.json" "${project_root}/opencode.json" 2>/dev/null || true
+  if [[ "$(role_kind coordinator)" == "opencode" ]]; then
+    write_role_opencode_config "${project_root}" coordinator "$(role_model coordinator)" "${workspace_agents}" >/dev/null
+    cp "${project_root}/.herd/opencode/coordinator.json" "${project_root}/opencode.json" 2>/dev/null || true
+  fi
 
   render_template "${HERD_TEAM_PROMPTS}/coordinator.md" "${project_root}/.herd/tasks/coordinate.md" \
     GOAL "${goal}" \
-    BASE "${BASE_BRANCH}"
+    BASE "${BASE_BRANCH}" \
+    WORKSPACE_AGENTS "${workspace_agents:-none}"
 
   local label
   label="coordinate-$(slugify "${goal}")"
@@ -30,7 +33,7 @@ cmd_coordinate() {
   created="$(herdr_workspace_create "${project_root}" "${label}")"
   root_pane="$(printf '%s\n' "${created}" | extract_root_pane)"
   c_name="$(agent_name c "$(slugify "${goal}")")"
-  herdr_agent_start "${c_name}" "$(role_kind coordinator)" "${root_pane}" "$(role_timeout coordinator)"
+  herdr_agent_start_role coordinator "${c_name}" "${root_pane}"
   herdr_agent_prompt_wait "${c_name}" "Read and follow .herd/tasks/coordinate.md" "$(role_timeout coordinator)"
 
   local plan
@@ -142,6 +145,18 @@ cmd_coordinate() {
       cp "${plan}" "${old}"
       herdr_agent_prompt_wait "${c_name}" "Read and follow .herd/tasks/coordinate.md and rescope only pending nodes in .herd/plan.json" "$(role_timeout coordinator)"
       HERD_PLAN_PROJECT="${project_root}" validate_plan_edit "${old}" "${plan}"
+      while IFS= read -r slug; do
+        local old_desc new_desc
+        old_desc="$(plan_description "${old}" "${slug}" 2>/dev/null || true)"
+        new_desc="$(plan_description "${plan}" "${slug}" 2>/dev/null || true)"
+        if [[ -n "${new_desc}" && "${old_desc}" != "${new_desc}" ]]; then
+          local st
+          st="$(get_status "${project_root}" "${slug}")"
+          case "${st}" in
+            failed:*) rm -f "$(run_dir "${project_root}" "${slug}")/status" ;;
+          esac
+        fi
+      done < <(jq -r '.nodes[].slug' "${old}")
       rm -f "${old}"
       rm -f "${project_root}/.herd/plan.approved"
       info "re-approve with .herd/plan.approved"

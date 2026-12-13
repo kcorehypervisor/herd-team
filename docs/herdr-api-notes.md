@@ -62,7 +62,10 @@ Kinds on 0.9.0 include: `pi`, `claude`, `codex`, `gemini`, `cursor`,
 `kimi`, `kiro`, `droid`, `amp`, `grok`, `hermes`, `kilo`, `qodercli`,
 `qwen`, `maki`, `muse`.
 
-herd-team defaults every role to `--kind opencode`.
+Defaults: designer/verifier `--kind claude -- --model opus-4.5`;
+programmer `--kind opencode` (DeepSeek or local Qwen). Coordinator is
+Claude CLI Opus 4.5. Codex is `--kind codex` (`sol`). Gemini is `--kind
+gemini`. Allowed kinds: `claude`, `codex`, `opencode`, `gemini`, `grok`.
 
 Names: `[a-z][a-z0-9_-]{0,31}`, unique among live agents.
 

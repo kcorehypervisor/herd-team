@@ -33,14 +33,17 @@ detect_test_cmd() {
 seed_project_files() {
   local root="$1"
   copy_file_safe "${HERD_TEAM_TEMPLATES}/AGENTS.md" "${root}/AGENTS.md"
-  if [[ ! -e "${root}/CLAUDE.md" ]]; then
-    if [[ "${DRY_RUN}" -eq 1 ]]; then
-      info "dry-run would symlink CLAUDE.md -> AGENTS.md"
-    else
-      ln -s AGENTS.md "${root}/CLAUDE.md"
-      info "created ${root}/CLAUDE.md"
-    fi
-  fi
+  copy_file_safe "${HERD_TEAM_TEMPLATES}/MEMORY.md" "${root}/MEMORY.md"
+  symlink_safe AGENTS.md "${root}/CLAUDE.md"
+  symlink_safe AGENTS.md "${root}/GEMINI.md"
+  local skill
+  for skill in designer programmer adversarial-verifier coordinator pr-writer; do
+    copy_file_safe "${HERD_TEAM_ROOT}/skills/${skill}/SKILL.md" "${root}/.agents/skills/${skill}/SKILL.md"
+  done
+  symlink_safe ../.agents/skills "${root}/.claude/skills"
+  symlink_safe ../.agents/skills "${root}/.codex/skills"
+  symlink_safe ../.agents/skills "${root}/.gemini/skills"
+  symlink_safe ../.agents/skills "${root}/.opencode/skills"
   copy_file_safe "${HERD_TEAM_TEMPLATES}/herd-team.conf" "${root}/.herd-team.conf"
   if [[ "${DRY_RUN}" -ne 1 ]]; then
     mkdir -p "${root}/tests/adversarial"
@@ -113,7 +116,7 @@ cmd_project_new() {
         ;;
     esac
   done
-  [[ -n "${name}" ]] || die "usage: herd-team project new <name> [--ws W] [--github private|public]"
+  [[ -n "${name}" ]] || die "usage: ht project new <name> [--ws W] [--github private|public]"
   load_config
   require_cmd git
 
@@ -183,7 +186,7 @@ cmd_project_import() {
         ;;
     esac
   done
-  [[ -n "${url}" ]] || die "usage: herd-team project import <git-url> [--ws W] [--name N]"
+  [[ -n "${url}" ]] || die "usage: ht project import <git-url> [--ws W] [--name N]"
   load_config
   local parent
   if [[ -n "${ws}" ]]; then
@@ -202,9 +205,8 @@ cmd_project_import() {
 }
 
 cmd_project_adopt() {
-  local path="${1:-.}"
+  local path="."
   local open_pr=0
-  shift || true
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --pr) open_pr=1; shift ;;
@@ -236,13 +238,7 @@ cmd_project_adopt() {
   fi
 
   if [[ -n "$(git -C "${path}" status --porcelain)" ]]; then
-    git -C "${path}" add AGENTS.md CLAUDE.md .herd-team.conf tests/adversarial 2>/dev/null || true
-    git -C "${path}" add -A --intent-to-add 2>/dev/null || true
-    # add only if changes exist among known files
-    git -C "${path}" add AGENTS.md .herd-team.conf tests/adversarial/.gitkeep 2>/dev/null || true
-    if [[ -L "${path}/CLAUDE.md" || -f "${path}/CLAUDE.md" ]]; then
-      git -C "${path}" add CLAUDE.md 2>/dev/null || true
-    fi
+    git -C "${path}" add AGENTS.md CLAUDE.md GEMINI.md MEMORY.md .herd-team.conf tests/adversarial .agents .claude .codex .gemini 2>/dev/null || true
     if [[ -n "$(git -C "${path}" diff --cached --name-only)" ]]; then
       git -C "${path}" commit -m "chore: adopt herd-team scaffolding"
     fi
@@ -288,6 +284,6 @@ cmd_project() {
     import) cmd_project_import "$@" ;;
     adopt) cmd_project_adopt "$@" ;;
     upgrade) cmd_project_upgrade "$@" ;;
-    *) die "usage: herd-team project <new|import|adopt|upgrade>" ;;
+    *) die "usage: ht project <new|import|adopt|upgrade>" ;;
   esac
 }

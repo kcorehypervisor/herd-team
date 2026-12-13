@@ -10,6 +10,7 @@ Test command: {{TEST_CMD}}
 Pull request: {{PR_URL}}
 
 Read and follow the adversarial-verifier skill. Load `workspace-rules` if available.
+Workspace rules file: {{WORKSPACE_AGENTS}}
 
 Assume the diff against {{BASE}} is broken.
 Prove each finding above minor with a failing test under `{{ADV_DIR}}`.

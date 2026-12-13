@@ -34,7 +34,7 @@
 
         apps.default = {
           type = "app";
-          program = "${pkgs.herd-team}/bin/herd-team";
+          program = "${pkgs.herd-team}/bin/ht";
         };
 
         devShells.default = pkgs.mkShell {
@@ -47,6 +47,7 @@
             claude-code
             codex
             grok-cli
+            gemini-cli
             shellcheck
             bats
           ];
@@ -72,10 +73,10 @@
               programs.herd-team = {
                 enable = true;
                 models = {
-                  designer = "claude-agent/opus";
+                  designer = "opus-4.5";
                   programmer = "deepseek/deepseek-v4-pro";
-                  verifier = "claude-agent/opus";
-                  coordinator = "claude-agent/opus";
+                  verifier = "opus-4.5";
+                  coordinator = "opus-4.5";
                 };
                 workspaces.acme = {
                   path = "/mnt/data/dev/acme";

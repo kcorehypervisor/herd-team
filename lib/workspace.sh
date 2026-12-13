@@ -19,7 +19,7 @@ cmd_ws_new() {
         ;;
     esac
   done
-  [[ -n "${path}" ]] || die "usage: herd-team ws new <path> [--name N]"
+  [[ -n "${path}" ]] || die "usage: ht ws new <path> [--name N]"
   path="$(canonical_path "${path}")"
   [[ -n "${name}" ]] || name="$(basename "${path}")"
 
@@ -27,7 +27,7 @@ cmd_ws_new() {
     info "dry-run would create workspace ${name} at ${path}"
     return 0
   fi
-  mkdir -p "${path}/.opencode/skills/workspace-rules"
+  mkdir -p "${path}/.agents/skills/workspace-rules"
   local created
   created="$(date -Iseconds)"
   jq -n \
@@ -37,7 +37,13 @@ cmd_ws_new() {
     '{name:$name, created:$created, path:$path, projects:[]}' >"${path}/.herd-workspace.json"
 
   copy_file_safe "${HERD_TEAM_TEMPLATES}/workspace-AGENTS.md" "${path}/AGENTS.md"
-  copy_file_safe "${HERD_TEAM_TEMPLATES}/skills/workspace-rules/SKILL.md" "${path}/.opencode/skills/workspace-rules/SKILL.md"
+  copy_file_safe "${HERD_TEAM_TEMPLATES}/skills/workspace-rules/SKILL.md" "${path}/.agents/skills/workspace-rules/SKILL.md"
+  symlink_safe AGENTS.md "${path}/CLAUDE.md"
+  symlink_safe AGENTS.md "${path}/GEMINI.md"
+  symlink_safe ../.agents/skills "${path}/.opencode/skills"
+  symlink_safe ../.agents/skills "${path}/.claude/skills"
+  symlink_safe ../.agents/skills "${path}/.codex/skills"
+  symlink_safe ../.agents/skills "${path}/.gemini/skills"
   info "workspace ${name} ready at ${path}"
 }
 
@@ -64,7 +70,7 @@ cmd_ws_adopt() {
         ;;
     esac
   done
-  [[ -n "${path}" ]] || die "usage: herd-team ws adopt <path>"
+  [[ -n "${path}" ]] || die "usage: ht ws adopt <path>"
   path="$(canonical_path "${path}")"
   [[ -d "${path}" ]] || die "not a directory: ${path}"
 
@@ -72,8 +78,14 @@ cmd_ws_adopt() {
     cmd_ws_new "${path}"
   else
     copy_file_safe "${HERD_TEAM_TEMPLATES}/workspace-AGENTS.md" "${path}/AGENTS.md"
-    mkdir -p "${path}/.opencode/skills/workspace-rules"
-    copy_file_safe "${HERD_TEAM_TEMPLATES}/skills/workspace-rules/SKILL.md" "${path}/.opencode/skills/workspace-rules/SKILL.md"
+    mkdir -p "${path}/.agents/skills/workspace-rules"
+    copy_file_safe "${HERD_TEAM_TEMPLATES}/skills/workspace-rules/SKILL.md" "${path}/.agents/skills/workspace-rules/SKILL.md"
+    symlink_safe AGENTS.md "${path}/CLAUDE.md"
+    symlink_safe AGENTS.md "${path}/GEMINI.md"
+    symlink_safe ../.agents/skills "${path}/.opencode/skills"
+    symlink_safe ../.agents/skills "${path}/.claude/skills"
+    symlink_safe ../.agents/skills "${path}/.codex/skills"
+    symlink_safe ../.agents/skills "${path}/.gemini/skills"
   fi
 
   local -a repos=()
@@ -215,6 +227,6 @@ cmd_ws() {
     open) cmd_ws_open "$@" ;;
     list) cmd_ws_list "$@" ;;
     status) cmd_ws_status "$@" ;;
-    *) die "usage: herd-team ws <new|adopt|sync|open|list|status>" ;;
+    *) die "usage: ht ws <new|adopt|sync|open|list|status>" ;;
   esac
 }

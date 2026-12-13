@@ -30,21 +30,23 @@ source "${ROOT}/lib/setup.sh"
 
 usage() {
   cat <<'EOF'
-herd-team — multi-agent feature pipeline on herdr
+ht — multi-agent feature pipeline on herdr
 
 Usage:
-  herd-team ws <new|adopt|sync|open|list|status> ...
-  herd-team project <new|import|adopt|upgrade> ...
-  herd-team feature "<description>" [--branch name]
-  herd-team coordinate "<goal>"
-  herd-team status
-  herd-team clean <slug>
-  herd-team setup-global
-  herd-team --help
+  ht ws <new|adopt|sync|open|list|status> ...
+  ht project <new|import|adopt|upgrade> ...
+  ht feature "<description>" [--branch name]
+  ht coordinate "<goal>"
+  ht status
+  ht clean <slug>
+  ht setup-global
+  ht --help
 
 Global flags:
   --dry-run   print actions without changing files
   --force     overwrite existing files when a command allows it
+
+`herd-team` is an alias for `ht`.
 EOF
 }
 

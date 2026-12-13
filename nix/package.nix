@@ -10,6 +10,7 @@
   claude-code,
   codex,
   grok-cli,
+  gemini-cli,
 }:
 
 stdenvNoCC.mkDerivation {
@@ -23,9 +24,9 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     mkdir -p $out/bin $out/share/herd-team
-    cp -R bin lib prompts templates skills team.conf examples $out/share/herd-team/
+    cp -R bin lib prompts templates skills team.conf examples rules memory $out/share/herd-team/
     chmod +x $out/share/herd-team/bin/herd-team
-    makeWrapper $out/share/herd-team/bin/herd-team $out/bin/herd-team \
+    makeWrapper $out/share/herd-team/bin/herd-team $out/bin/ht \
       --prefix PATH : ${
         lib.makeBinPath [
           bash
@@ -36,12 +37,14 @@ stdenvNoCC.mkDerivation {
           claude-code
           codex
           grok-cli
+          gemini-cli
         ]
       } \
       --set HERD_TEAM_ROOT $out/share/herd-team \
       --set HERD_TEAM_TEMPLATES $out/share/herd-team/templates \
       --set HERD_TEAM_PROMPTS $out/share/herd-team/prompts \
       --set OPENCODE_CLAUDE_PATH ${lib.getExe claude-code}
+    ln -s ht $out/bin/herd-team
     runHook postInstall
   '';
 
@@ -49,6 +52,6 @@ stdenvNoCC.mkDerivation {
     description = "Multi-agent feature pipeline on herdr";
     license = licenses.asl20;
     platforms = platforms.unix;
-    mainProgram = "herd-team";
+    mainProgram = "ht";
   };
 }

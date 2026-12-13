@@ -11,6 +11,7 @@ This repository is driven by herd-team when a feature run is active.
 - If a requirement has two reasonable readings, stop and write the dispute. Do not invent the missing decision.
 - Never cite an unread source.
 - Keep `.herd/` out of git commits.
+- Load `MEMORY.md` for harness quirks. Load a skill only for a repeatable recipe.
 
 ## Commands
 

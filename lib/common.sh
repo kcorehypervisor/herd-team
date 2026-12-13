@@ -17,16 +17,16 @@ DRY_RUN=0
 FORCE=0
 
 die() {
-  printf 'herd-team: %s\n' "$*" >&2
+  printf 'ht: %s\n' "$*" >&2
   exit 1
 }
 
 log() {
-  printf 'herd-team: %s\n' "$*"
+  printf 'ht: %s\n' "$*"
 }
 
 info() {
-  printf 'herd-team: %s\n' "$*"
+  printf 'ht: %s\n' "$*"
 }
 
 require_cmd() {
@@ -103,6 +103,33 @@ copy_file_safe() {
   mkdir -p "$(dirname "${dst}")"
   cp "${src}" "${dst}"
   info "created ${dst}"
+}
+
+symlink_safe() {
+  local target="$1"
+  local link="$2"
+  if [[ -e "${link}" || -L "${link}" ]]; then
+    if [[ -L "${link}" ]]; then
+      local current
+      current="$(readlink "${link}")"
+      if [[ "${current}" == "${target}" ]]; then
+        info "skip existing ${link}"
+        return 0
+      fi
+    fi
+    if [[ "${FORCE}" -ne 1 ]]; then
+      info "skip existing ${link}"
+      return 0
+    fi
+    rm -f "${link}"
+  fi
+  if [[ "${DRY_RUN}" -eq 1 ]]; then
+    info "dry-run would symlink ${link} -> ${target}"
+    return 0
+  fi
+  mkdir -p "$(dirname "${link}")"
+  ln -s "${target}" "${link}"
+  info "created ${link}"
 }
 
 is_nix_store_symlink() {

@@ -31,6 +31,8 @@ test_ws_new_idempotent() {
   "${HT}" ws new "${ws}" --name acme
   assert_file "${ws}/.herd-workspace.json"
   assert_file "${ws}/AGENTS.md"
+  [[ -L "${ws}/CLAUDE.md" ]] || fail "CLAUDE.md should be a symlink"
+  [[ -L "${ws}/GEMINI.md" ]] || fail "GEMINI.md should be a symlink"
   "${HT}" ws new "${ws}" --name acme
   pass "ws new idempotent"
 }
@@ -54,6 +56,8 @@ test_project_adopt_branch() {
   local branch
   branch="$(git -C "${proj}" rev-parse --abbrev-ref HEAD)"
   assert_eq "${branch}" "chore/herd-team-adopt" "adopt branch"
+  [[ -L "${proj}/CLAUDE.md" ]] || fail "adopt CLAUDE.md symlink"
+  [[ -L "${proj}/GEMINI.md" ]] || fail "adopt GEMINI.md symlink"
   pass "project adopt uses chore branch"
 }
 
@@ -133,10 +137,14 @@ JSON
   local ready
   ready="$(ready_nodes "${proj}" "${plan}" | tr '\n' ' ')"
   [[ "${ready}" != *api* ]] || fail "api should not be ready"
+  set_status "${proj}" "api" "blocked:needs-merge:schema"
   set_status "${proj}" "schema" "merged"
   echo "MERGED" >"${HERD_FAKE_GH_STATE}/pr-state"
   ready="$(ready_nodes "${proj}" "${plan}")"
-  assert_eq "${ready}" "api" "api ready after merge"
+  assert_eq "${ready}" "api" "api ready after merge even if still marked needs-merge"
+  set_status "${proj}" "api" "failed:max-rounds"
+  ready="$(ready_nodes "${proj}" "${plan}" || true)"
+  [[ "${ready}" != *api* ]] || fail "failed node must not relaunch"
   pass "needs-merge until dependency merged"
 }
 
@@ -187,20 +195,22 @@ test_feature_pass_round1() {
   local starts
   starts="$(grep -c 'agent start' "${HERD_FAKE_STATE}/commands.log")"
   assert_eq "${starts}" "3" "three agent starts"
-  grep -E 'agent start d-add-hello --kind opencode' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+  grep -E 'agent start d-add-hello --kind claude' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
     || fail "designer kind"
   grep -E 'agent start p-add-hello --kind opencode' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
     || fail "programmer kind"
-  grep -E 'agent start v-add-hello --kind opencode' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+  grep -E 'agent start v-add-hello --kind claude' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
     || fail "verifier kind"
+  grep -E 'agent start d-add-hello --kind claude .* -- --model opus-4.5' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+    || fail "designer opus-4.5 argv"
+  grep -E 'agent start v-add-hello --kind claude .* -- --model opus-4.5' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+    || fail "verifier opus-4.5 argv"
   local clone
   clone="$(cat "${proj}/.herd/runs/add-hello/clone")"
-  assert_file "${clone}/.herd/opencode/designer.json"
+  [[ ! -f "${clone}/.herd/opencode/designer.json" ]] || fail "designer should not get OPENCODE_CONFIG"
   assert_file "${clone}/.herd/opencode/programmer.json"
-  assert_file "${clone}/.herd/opencode/verifier.json"
-  assert_eq "$(jq -r .model "${clone}/.herd/opencode/designer.json")" "claude-agent/opus" "designer model"
+  [[ ! -f "${clone}/.herd/opencode/verifier.json" ]] || fail "verifier should not get OPENCODE_CONFIG"
   assert_eq "$(jq -r .model "${clone}/.herd/opencode/programmer.json")" "deepseek/deepseek-v4-pro" "programmer model"
-  assert_eq "$(jq -r .model "${clone}/.herd/opencode/verifier.json")" "claude-agent/opus" "verifier model"
   grep -q 'pr merge' "${HERD_FAKE_GH_STATE}/commands.log" || fail "certainty 100 should merge"
   pass "feature pass round 1"
 }

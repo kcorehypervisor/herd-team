@@ -78,8 +78,9 @@ node_ready() {
   local status dep
   status="$(get_status "${project_root}" "${slug}")"
   case "${status}" in
-    passed|pr-open|merged) return 1 ;;
-    running|blocked:*) return 1 ;;
+    passed|pr-open|merged|failed:*|running) return 1 ;;
+    blocked:needs-merge:*) ;;
+    blocked:*) return 1 ;;
   esac
   while IFS= read -r dep; do
     [[ -n "${dep}" ]] || continue

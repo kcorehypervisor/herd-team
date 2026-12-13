@@ -3,6 +3,7 @@
 Goal: {{GOAL}}
 
 Read and follow the coordinator skill. Load `workspace-rules` if available.
+Workspace rules file: {{WORKSPACE_AGENTS}}
 
 Write `.herd/plan.json` with this shape:
 

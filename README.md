@@ -1,6 +1,6 @@
 # herd-team
 
-Multi-agent feature pipeline on [herdr](https://herdr.dev). A deterministic bash script owns the schedule. OpenCode agents own design, implementation, and adversarial review.
+Multi-agent feature pipeline on [herdr](https://herdr.dev). The command is **`ht`** (`herd-team` is an alias). A bash script owns the schedule. Native CLIs own Anthropic, OpenAI, and Gemini. OpenCode is only DeepSeek and local Qwen.
 
 **Terms**
 
@@ -34,9 +34,22 @@ imports = [ inputs.herd-team.homeManagerModules.default ];
 programs.herd-team.enable = true;
 ```
 
-That installs OpenCode **2.5.1** (pinned), `herd-team`, **Claude Code** (`claude`), **Codex** (`codex`), and **Grok CLI** (`grok`). It also starts `opencode-web.service`, provides `opencode-attach` / `openc`, and writes `~/.config/opencode/opencode.json` plus role skills.
+That installs OpenCode **2.5.1** (pinned), `ht`, **Claude Code**, **Codex**, **Gemini CLI**, and **Grok CLI**. It starts `opencode-web.service`, provides `opencode-attach` / `openc`, and writes one copy of rules/skills/memory with CLI-convention symlinks.
 
-Put `herdr` on `PATH` (nixpkgs `herdr` 0.9.0) and start a herdr server. The OpenCode server gets `OPENCODE_CLAUDE_PATH` from the module.
+Put `herdr` on `PATH` (nixpkgs `herdr` 0.9.0) and start a herdr server.
+
+### Harness matching (`team.conf`)
+
+| Work | herdr kind | Default |
+| --- | --- | --- |
+| Anthropic | `claude` | Claude CLI **Opus 4.5** |
+| OpenAI | `codex` | Codex CLI **Sol** |
+| DeepSeek / local Qwen | `opencode` | DeepSeek V4 Pro or `ml350/qwen25-coder-14b` |
+| Gemini | `gemini` | Gemini CLI |
+
+Pipeline: designer and verifier = Claude CLI **Opus 4.5**. Programmer = OpenCode **DeepSeek**. Coordinator = Claude CLI Opus 4.5. Do not run Opus or Sol through OpenCode.
+
+Skills are recipes. Memory (`memory/shared.md`) is harness quirks. They are not substitutes.
 
 Optional profile install without NixOS modules:
 
@@ -46,34 +59,11 @@ nix profile install github:kcorehypervisor/herd-team
 
 ### Auth
 
-Designer / verifier / coordinator default to `claude-agent/opus` (Claude subscription via the CLI):
-
 ```bash
-claude auth login
-opencode auth login claude-agent
-opencode models   # must list claude-agent/opus
-```
-
-Codex CLI and OpenAI API:
-
-```bash
-codex          # interactive Codex CLI
-export OPENAI_API_KEY=...   # Platform API models in opencode.json
-# or: opencode auth login   # ChatGPT / Codex subscription sign-in
-```
-
-Grok CLI and xAI API:
-
-```bash
-grok
-export XAI_API_KEY=...
-# or: opencode auth login   # xAI / SuperGrok
-```
-
-DeepSeek for the programmer:
-
-```bash
-export DEEPSEEK_API_KEY=...
+claude auth login     # Opus 4.5 via Claude CLI
+codex                 # Sol via Codex CLI
+gemini                # Gemini CLI
+export DEEPSEEK_API_KEY=...   # OpenCode programmer
 ```
 
 Server basic auth (optional): `~/.config/opencode/server.env` with `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD`.
@@ -84,24 +74,24 @@ See [examples/opencode.jsonc](examples/opencode.jsonc). It has no secrets and no
 
 ```bash
 # workspace of company repos
-herd-team ws new /mnt/data/dev/acme --name acme
+ht ws new /mnt/data/dev/acme --name acme
 cd /mnt/data/dev/acme
-herd-team project new api
+ht project new api
 cd api
 
 # or adopt an existing company repo (commits on chore/herd-team-adopt only)
-herd-team project adopt . --pr
+ht project adopt . --pr
 
 # one feature
-herd-team feature "add health endpoint"
+ht feature "add health endpoint"
 
 # or a goal that becomes a dependency tree
-herd-team coordinate "ship billing v1"
+ht coordinate "ship billing v1"
 # read .herd/plan.md, then:
 touch .herd/plan.approved
 
-herd-team status
-herd-team clean <slug>
+ht status
+ht clean <slug>
 ```
 
 Default workspace root on this machine: `/mnt/data/dev`.
@@ -232,13 +222,13 @@ OpenCode does not load a parent `AGENTS.md` above a repo outside `$HOME`. herd-t
 ## Commands
 
 ```
-herd-team ws new|adopt|sync|open|list|status
-herd-team project new|import|adopt|upgrade
-herd-team feature "<desc>" [--branch name]
-herd-team coordinate "<goal>"
-herd-team status
-herd-team clean <slug>
-herd-team setup-global
+ht ws new|adopt|sync|open|list|status
+ht project new|import|adopt|upgrade
+ht feature "<desc>" [--branch name]
+ht coordinate "<goal>"
+ht status
+ht clean <slug>
+ht setup-global
 ```
 
 All mutating commands support `--dry-run`. Overwrites require `--force`.
@@ -259,7 +249,7 @@ bash tests/run.sh
 - The script does not resolve rebase conflicts.
 - `clean` does not delete branches or PRs.
 - The coordinator can still write code if it ignores its task file; the script only checks the task and that feature commits come from the feature clone.
-- Claude login stays in `~/.claude`; DeepSeek / OpenAI / xAI keys stay in the environment or `opencode auth`. None are committed.
+- Claude login stays in `~/.claude`; Codex/Gemini keep their own CLI auth; DeepSeek keys stay in the environment. None are committed. OpenCode is not used for Opus or Sol.
 - The PR URL in the verifier pane is plain text. herdr 0.9.0 help has no hyperlink command.
 - Parallel PRs in one wave can conflict if nodes share files. The coordinator prompt requires disjoint areas; the script does not check paths.
 
