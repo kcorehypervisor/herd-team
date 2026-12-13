@@ -1,0 +1,39 @@
+{
+  lib,
+  stdenvNoCC,
+  makeWrapper,
+  bash,
+  jq,
+  git,
+  gh,
+  opencode,
+}:
+
+stdenvNoCC.mkDerivation {
+  pname = "herd-team";
+  version = "0.1.0";
+
+  src = ../.;
+
+  nativeBuildInputs = [ makeWrapper ];
+
+  installPhase = ''
+    runHook preInstall
+    mkdir -p $out/bin $out/share/herd-team
+    cp -R bin lib prompts templates skills team.conf examples $out/share/herd-team/
+    chmod +x $out/share/herd-team/bin/herd-team
+    makeWrapper $out/share/herd-team/bin/herd-team $out/bin/herd-team \
+      --prefix PATH : ${lib.makeBinPath [ bash jq git gh opencode ]} \
+      --set HERD_TEAM_ROOT $out/share/herd-team \
+      --set HERD_TEAM_TEMPLATES $out/share/herd-team/templates \
+      --set HERD_TEAM_PROMPTS $out/share/herd-team/prompts
+    runHook postInstall
+  '';
+
+  meta = with lib; {
+    description = "Multi-agent feature pipeline on herdr";
+    license = licenses.asl20;
+    platforms = platforms.unix;
+    mainProgram = "herd-team";
+  };
+}

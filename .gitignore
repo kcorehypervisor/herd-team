@@ -1,0 +1,21 @@
+# Local OpenCode and secrets — never push credentials
+opencode.json
+opencode.jsonc
+!examples/opencode.jsonc
+.opencode/
+.env
+.env.*
+!.env.example
+
+# Runtime state
+.herd/
+result
+result-*
+
+# Editor / OS
+.DS_Store
+*.swp
+*~
+.direnv/
+.idea/
+.vscode/

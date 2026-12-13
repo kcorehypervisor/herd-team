@@ -1,0 +1,374 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck disable=SC1091
+source "${ROOT}/tests/helpers.sh"
+HT="${ROOT}/bin/herd-team"
+chmod +x "${HT}" "${ROOT}/tests/stubs/"*
+
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1" >&2; exit 1; }
+
+test_render_special_chars() {
+  setup_path
+  local out
+  out="$(mktemp)"
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/common.sh"
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/render.sh"
+  local feat=$'feat / path & "quotes"\nsecond line'
+  render_template "${ROOT}/prompts/designer.md" "${out}" FEATURE "${feat}" SLUG "x" BASE "main"
+  grep -q 'feat / path & "quotes"' "${out}" || fail "render special chars"
+  pass "render special chars"
+}
+
+test_ws_new_idempotent() {
+  setup_path
+  load_config() { :; }
+  local ws
+  ws="$(mktemp -d)/acme"
+  "${HT}" ws new "${ws}" --name acme
+  assert_file "${ws}/.herd-workspace.json"
+  assert_file "${ws}/AGENTS.md"
+  "${HT}" ws new "${ws}" --name acme
+  pass "ws new idempotent"
+}
+
+test_dry_run_zero_changes() {
+  setup_path
+  local ws
+  ws="$(mktemp -d)/dry"
+  "${HT}" --dry-run ws new "${ws}" --name dry
+  [[ ! -e "${ws}/.herd-workspace.json" ]] || fail "dry-run created files"
+  pass "dry-run zero changes"
+}
+
+test_project_adopt_branch() {
+  setup_path
+  local proj
+  proj="$(mktemp -d)/repo"
+  make_project "${proj}"
+  git -C "${proj}" checkout -q -b main 2>/dev/null || true
+  (cd "${proj}" && "${HT}" project adopt .)
+  local branch
+  branch="$(git -C "${proj}" rev-parse --abbrev-ref HEAD)"
+  assert_eq "${branch}" "chore/herd-team-adopt" "adopt branch"
+  pass "project adopt uses chore branch"
+}
+
+test_plan_cycle_rejected() {
+  setup_path
+  local plan
+  plan="$(mktemp)"
+  cat >"${plan}" <<'JSON'
+{"base":"main","nodes":[
+  {"slug":"a","description":"a","depends_on":["b"]},
+  {"slug":"b","description":"b","depends_on":["a"]}
+]}
+JSON
+  if (
+    # shellcheck disable=SC1091
+    source "${ROOT}/lib/common.sh"
+    # shellcheck disable=SC1091
+    source "${ROOT}/lib/status.sh"
+    # shellcheck disable=SC1091
+    source "${ROOT}/lib/plan.sh"
+    validate_plan "${plan}"
+  ) 2>/dev/null; then
+    fail "cycle should be rejected"
+  fi
+  pass "plan cycle rejected"
+}
+
+test_wave_independent_nodes() {
+  setup_path
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/common.sh"
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/status.sh"
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/plan.sh"
+  local proj plan ready
+  proj="$(mktemp -d)/proj"
+  mkdir -p "${proj}"
+  plan="$(mktemp)"
+  cat >"${plan}" <<'JSON'
+{"base":"main","nodes":[
+  {"slug":"alpha","description":"a","depends_on":[]},
+  {"slug":"beta","description":"b","depends_on":[]}
+]}
+JSON
+  mapfile -t ready < <(ready_nodes "${proj}" "${plan}")
+  assert_eq "${#ready[@]}" "2" "two independent ready"
+  printf '%s\n' "${ready[@]}" | grep -qx alpha || fail "alpha ready"
+  printf '%s\n' "${ready[@]}" | grep -qx beta || fail "beta ready"
+  pass "wave independent nodes"
+}
+
+test_needs_merge_then_ready() {
+  setup_path
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/common.sh"
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/status.sh"
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/plan.sh"
+  local proj plan dep
+  proj="$(mktemp -d)/proj"
+  mkdir -p "${proj}"
+  plan="$(mktemp)"
+  cat >"${plan}" <<'JSON'
+{"base":"main","nodes":[
+  {"slug":"schema","description":"schema","depends_on":[]},
+  {"slug":"api","description":"api","depends_on":["schema"]}
+]}
+JSON
+  set_status "${proj}" "schema" "blocked:human-review"
+  set_pr_url "${proj}" "schema" "https://github.com/example/repo/pull/1"
+  echo "OPEN" >"${HERD_FAKE_GH_STATE}/pr-state"
+  echo "https://github.com/example/repo/pull/1" >"${HERD_FAKE_GH_STATE}/pr-url"
+  dep="$(waiting_for_merge "${proj}" "${plan}" "api")"
+  assert_eq "${dep}" "schema" "waiting for schema"
+  local ready
+  ready="$(ready_nodes "${proj}" "${plan}" | tr '\n' ' ')"
+  [[ "${ready}" != *api* ]] || fail "api should not be ready"
+  set_status "${proj}" "schema" "merged"
+  echo "MERGED" >"${HERD_FAKE_GH_STATE}/pr-state"
+  ready="$(ready_nodes "${proj}" "${plan}")"
+  assert_eq "${ready}" "api" "api ready after merge"
+  pass "needs-merge until dependency merged"
+}
+
+test_rebase_conflict() {
+  setup_path
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/common.sh"
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/config.sh"
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/status.sh"
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/feature.sh"
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  load_config "${proj}"
+  local run_id="rebase-test-$$" slug="conflict" clone
+  rm -rf "/tmp/herd-team/${run_id}"
+  clone="$(prepare_feature_clone "${proj}" "${slug}" "${run_id}")"
+  # Diverge clone and origin/main on the same file.
+  printf 'clone side\n' >"${clone}/README.md"
+  git -C "${clone}" add README.md
+  git -C "${clone}" commit -q -m "clone change"
+  printf 'main side\n' >"${proj}/README.md"
+  git -C "${proj}" add README.md
+  git -C "${proj}" commit -q -m "main change"
+  git -C "${proj}" push origin main -q
+  if ( prepare_feature_clone "${proj}" "${slug}" "${run_id}" >/dev/null 2>&1 ); then
+    fail "rebase conflict should fail"
+  fi
+  local st
+  st="$(get_status "${proj}" "${slug}")"
+  assert_eq "${st}" "failed:rebase" "rebase conflict status"
+  pass "rebase conflict becomes failed:rebase"
+}
+
+test_feature_pass_round1() {
+  setup_path
+  export HERD_FAKE_SCENARIO=pass
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && BLOCK_WAIT=10 HERD_FAKE_SCENARIO=pass "${HT}" feature "add hello")
+  local status
+  status="$(cat "${proj}/.herd/runs/add-hello/status")"
+  assert_eq "${status}" "merged" "pass round1 status"
+  local starts
+  starts="$(grep -c 'agent start' "${HERD_FAKE_STATE}/commands.log")"
+  assert_eq "${starts}" "3" "three agent starts"
+  grep -E 'agent start d-add-hello --kind opencode' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+    || fail "designer kind"
+  grep -E 'agent start p-add-hello --kind opencode' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+    || fail "programmer kind"
+  grep -E 'agent start v-add-hello --kind opencode' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+    || fail "verifier kind"
+  local clone
+  clone="$(cat "${proj}/.herd/runs/add-hello/clone")"
+  assert_file "${clone}/.herd/opencode/designer.json"
+  assert_file "${clone}/.herd/opencode/programmer.json"
+  assert_file "${clone}/.herd/opencode/verifier.json"
+  assert_eq "$(jq -r .model "${clone}/.herd/opencode/designer.json")" "claude-agent/opus" "designer model"
+  assert_eq "$(jq -r .model "${clone}/.herd/opencode/programmer.json")" "deepseek/deepseek-v4-pro" "programmer model"
+  assert_eq "$(jq -r .model "${clone}/.herd/opencode/verifier.json")" "claude-agent/opus" "verifier model"
+  grep -q 'pr merge' "${HERD_FAKE_GH_STATE}/commands.log" || fail "certainty 100 should merge"
+  pass "feature pass round 1"
+}
+
+test_feature_fail_then_pass() {
+  setup_path
+  export HERD_FAKE_SCENARIO=fail-then-pass
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && BLOCK_WAIT=10 "${HT}" feature "fix then pass")
+  local status
+  status="$(cat "${proj}/.herd/runs/fix-then-pass/status")"
+  assert_eq "${status}" "merged" "fail then pass"
+  pass "feature fail then pass"
+}
+
+test_feature_never_pass() {
+  setup_path
+  export HERD_FAKE_SCENARIO=never-pass
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  if (cd "${proj}" && BLOCK_WAIT=10 MAX_ROUNDS=2 "${HT}" feature "never passes"); then
+    fail "should fail max rounds"
+  fi
+  local status
+  status="$(cat "${proj}/.herd/runs/never-passes/status")"
+  assert_eq "${status}" "failed:max-rounds" "never pass"
+  pass "feature never pass"
+}
+
+test_feature_blocked() {
+  setup_path
+  export HERD_FAKE_SCENARIO=blocked
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  if (cd "${proj}" && BLOCK_WAIT=3 "${HT}" feature "blocked agent"); then
+    fail "should fail blocked"
+  fi
+  local status
+  status="$(cat "${proj}/.herd/runs/blocked-agent/status" 2>/dev/null || true)"
+  [[ "${status}" == failed:blocked:* || "${status}" == blocked:* || "${status}" == failed:* ]] || fail "unexpected status ${status}"
+  pass "feature blocked agent"
+}
+
+test_feature_tamper() {
+  setup_path
+  export HERD_FAKE_SCENARIO=tamper
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  if (cd "${proj}" && BLOCK_WAIT=10 "${HT}" feature "tamper adv"); then
+    fail "tamper should fail"
+  fi
+  local status
+  status="$(cat "${proj}/.herd/runs/tamper-adv/status")"
+  assert_eq "${status}" "failed:adversarial-tamper" "tamper"
+  pass "programmer tamper detected"
+}
+
+test_certainty_human() {
+  setup_path
+  export HERD_FAKE_SCENARIO=human
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (
+    cd "${proj}"
+    timeout 25 env BLOCK_WAIT=10 HUMAN_REVIEW_POLL_INTERVAL=60 "${HT}" feature "needs human"
+  ) >/tmp/herd-human-test.out 2>&1 || true
+  local st
+  st="$(cat "${proj}/.herd/runs/needs-human/status" 2>/dev/null || true)"
+  assert_eq "${st}" "blocked:human-review" "human review status"
+  assert_file "${proj}/.herd/runs/needs-human/pr-url"
+  if grep -q 'pr merge' "${HERD_FAKE_GH_STATE}/commands.log" 2>/dev/null; then
+    fail "human certainty must not merge"
+  fi
+  pass "certainty human leaves PR open"
+}
+
+test_changes_requested() {
+  setup_path
+  export HERD_FAKE_SCENARIO=changes-requested
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && BLOCK_WAIT=10 HUMAN_REVIEW_POLL_INTERVAL=1 "${HT}" feature "human comments")
+  local status
+  status="$(cat "${proj}/.herd/runs/human-comments/status")"
+  assert_eq "${status}" "merged" "changes requested then merge"
+  grep -q 'fix-2.md' "${HERD_FAKE_STATE}/prompts.log" || fail "expected fix task after CHANGES_REQUESTED"
+  pass "CHANGES_REQUESTED sends fix task"
+}
+
+test_no_secrets() {
+  assert_no_secrets_in_tree "${ROOT}"
+  assert_file "${ROOT}/examples/opencode.jsonc"
+  pass "no secrets in tree"
+}
+
+test_import_local_bare() {
+  setup_path
+  local bare ws
+  bare="$(mktemp -d)/src.git"
+  ws="$(mktemp -d)/ws"
+  local src
+  src="$(mktemp -d)/src"
+  make_project "${src}"
+  git clone --bare "${src}" "${bare}" -q
+  "${HT}" ws new "${ws}" --name ws
+  (cd "${ws}" && "${HT}" project import "${bare}" --name imported)
+  assert_file "${ws}/imported/AGENTS.md"
+  pass "import local bare"
+}
+
+test_ws_open_reuses_label() {
+  setup_path
+  local ws proj
+  ws="$(mktemp -d)/ws"
+  "${HT}" ws new "${ws}" --name ws
+  proj="${ws}/proj"
+  make_project "${proj}"
+  jq --arg name "proj" --arg path "proj" \
+    '.projects = [{name:$name, path:$path, url:""}]' \
+    "${ws}/.herd-workspace.json" >"${ws}/.herd-workspace.json.tmp"
+  mv "${ws}/.herd-workspace.json.tmp" "${ws}/.herd-workspace.json"
+  (cd "${ws}" && "${HT}" ws open)
+  local first_count
+  first_count="$(wc -l <"${HERD_FAKE_STATE}/ws.seq" | tr -d ' ')"
+  (cd "${ws}" && "${HT}" ws open)
+  local second_count
+  second_count="$(wc -l <"${HERD_FAKE_STATE}/ws.seq" | tr -d ' ')"
+  assert_eq "${first_count}" "${second_count}" "ws open reuses label"
+  pass "ws open reuses herdr workspace"
+}
+
+test_shellcheck() {
+  if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck -x "${ROOT}/bin/herd-team" "${ROOT}/lib/"*.sh
+    pass "shellcheck"
+  else
+    echo "SKIP: shellcheck not installed"
+  fi
+}
+
+main() {
+  test_render_special_chars
+  test_ws_new_idempotent
+  test_dry_run_zero_changes
+  test_project_adopt_branch
+  test_plan_cycle_rejected
+  test_wave_independent_nodes
+  test_needs_merge_then_ready
+  test_rebase_conflict
+  test_feature_pass_round1
+  test_feature_fail_then_pass
+  test_feature_never_pass
+  test_feature_blocked
+  test_feature_tamper
+  test_certainty_human
+  test_changes_requested
+  test_import_local_bare
+  test_ws_open_reuses_label
+  test_no_secrets
+  test_shellcheck
+  echo "ALL TESTS PASSED"
+}
+
+main "$@"

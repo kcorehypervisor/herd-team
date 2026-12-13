@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# Fake herdr for herd-team tests. Returns 0.9.0-shaped JSON and can write expected files.
+set -euo pipefail
+
+STATE_DIR="${HERD_FAKE_STATE:-/tmp/herd-fake-herdr}"
+mkdir -p "${STATE_DIR}"
+LOG="${STATE_DIR}/commands.log"
+printf '%s\n' "$*" >>"${LOG}"
+
+json_ok() {
+  printf '%s\n' "$1"
+}
+
+case "${1:-}" in
+  workspace)
+    case "${2:-}" in
+      create)
+        mkdir -p "${STATE_DIR}"
+        n=0
+        if [[ -f "${STATE_DIR}/ws.seq" ]]; then
+          n="$(wc -l <"${STATE_DIR}/ws.seq" | tr -d ' ')"
+        fi
+        n=$((n + 1))
+        id="w${n}"
+        echo "${id}" >>"${STATE_DIR}/ws.seq"
+        label="workspace"
+        cwd=""
+        while [[ $# -gt 0 ]]; do
+          case "$1" in
+            --label) label="$2"; shift 2 ;;
+            --cwd) cwd="$2"; shift 2 ;;
+            *) shift ;;
+          esac
+        done
+        printf '%s\t%s\n' "${id}" "${label}" >>"${STATE_DIR}/workspaces.tsv"
+        if [[ -n "${cwd}" ]]; then
+          printf '%s\n' "${cwd}" >"${STATE_DIR}/${id}.cwd"
+        fi
+        json_ok "{\"id\":\"cli:workspace:create\",\"result\":{\"type\":\"workspace_created\",\"workspace\":{\"workspace_id\":\"${id}\",\"number\":1,\"label\":\"${label}\",\"focused\":false,\"pane_count\":1,\"tab_count\":1,\"active_tab_id\":\"${id}:t1\",\"agent_status\":\"idle\"},\"tab\":{\"tab_id\":\"${id}:t1\"},\"root_pane\":{\"pane_id\":\"${id}:p1\",\"terminal_id\":\"t1\",\"workspace_id\":\"${id}\",\"tab_id\":\"${id}:t1\",\"focused\":true,\"agent_status\":\"idle\",\"revision\":0}}}"
+        ;;
+      list)
+        if [[ -f "${STATE_DIR}/workspaces.tsv" ]]; then
+          jq -n --rawfile tsv "${STATE_DIR}/workspaces.tsv" '
+            ($tsv | split("\n") | map(select(length>0) | split("\t")) | map({workspace_id:.[0], label:.[1], number:1, focused:false, pane_count:1, tab_count:1, active_tab_id:(.[0]+":t1"), agent_status:"idle"})) as $ws
+            | {id:"cli:workspace:list", result:{type:"workspace_list", workspaces:$ws}}
+          '
+        else
+          json_ok '{"id":"cli:workspace:list","result":{"type":"workspace_list","workspaces":[]}}'
+        fi
+        ;;
+      close)
+        json_ok "{\"id\":\"cli:workspace:close\",\"result\":{\"type\":\"workspace_closed\",\"workspace_id\":\"${3}\"}}"
+        ;;
+      *)
+        echo "unknown workspace command" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  pane)
+    case "${2:-}" in
+      split)
+        src="$3"
+        seqf="${STATE_DIR}/pane.seq"
+        n=$(( $(cat "${seqf}" 2>/dev/null || echo 1) + 1 ))
+        echo "${n}" >"${seqf}"
+        ws="${src%%:*}"
+        pid="${ws}:p${n}"
+        json_ok "{\"id\":\"cli:pane:split\",\"result\":{\"type\":\"pane_info\",\"pane\":{\"pane_id\":\"${pid}\",\"terminal_id\":\"t${n}\",\"workspace_id\":\"${ws}\",\"tab_id\":\"${ws}:t1\",\"focused\":false,\"agent_status\":\"idle\",\"revision\":0}}}"
+        ;;
+      close)
+        json_ok "{\"id\":\"cli:pane:close\",\"result\":{\"type\":\"pane_closed\",\"pane_id\":\"${3}\"}}"
+        ;;
+      *)
+        echo "unknown pane command" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  agent)
+    case "${2:-}" in
+      start)
+        name="$3"
+        printf '%s\n' "${name}" >>"${STATE_DIR}/agents.log"
+        # Optional scenario hooks
+        scenario="${HERD_FAKE_SCENARIO:-pass}"
+        cwd_file=""
+        # find latest workspace cwd
+        if ls "${STATE_DIR}"/w*.cwd >/dev/null 2>&1; then
+          cwd_file="$(ls -t "${STATE_DIR}"/w*.cwd | head -1)"
+        fi
+        clone=""
+        [[ -n "${cwd_file}" ]] && clone="$(cat "${cwd_file}")"
+        json_ok "{\"id\":\"cli:agent:start\",\"result\":{\"type\":\"agent_started\",\"agent\":{\"name\":\"${name}\",\"pane_id\":\"w1:p1\",\"terminal_id\":\"t1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"focused\":false,\"agent_status\":\"idle\",\"revision\":0,\"interactive_ready\":true,\"launch_pending\":false,\"screen_detection_skipped\":false},\"argv\":[\"opencode\"]}}"
+        ;;
+      prompt)
+        target="$3"
+        text="$4"
+        printf 'prompt %s %s\n' "${target}" "${text}" >>"${STATE_DIR}/prompts.log"
+        scenario="${HERD_FAKE_SCENARIO:-pass}"
+        clone="$(cat "${STATE_DIR}"/w*.cwd 2>/dev/null | head -1 || true)"
+        # Simulate agent by writing expected files based on task path in prompt
+        if [[ -n "${clone}" && -d "${clone}" ]]; then
+          case "${text}" in
+            *design.md*)
+              slug="$(basename "$(dirname "$(dirname "${clone}")")" 2>/dev/null || true)"
+              # slug from feat branch or from docs path in task
+              if [[ -f "${clone}/.herd/tasks/design.md" ]]; then
+                slug="$(sed -n 's/^Slug: //p' "${clone}/.herd/tasks/design.md" | head -1)"
+              fi
+              mkdir -p "${clone}/docs/design"
+              printf '# Design for %s\n\nGoals: demo\n' "${slug}" >"${clone}/docs/design/${slug}.md"
+              git -C "${clone}" add "docs/design/${slug}.md" 2>/dev/null || true
+              git -C "${clone}" commit -m "docs: design ${slug}" 2>/dev/null || true
+              ;;
+            *build-*.md*|*fix-*.md*)
+              round="$(printf '%s' "${text}" | sed -n 's/.*build-\([0-9]\+\).*/\1/p; t; s/.*fix-\([0-9]\+\).*/\1/p')"
+              [[ -n "${round}" ]] || round=1
+              mkdir -p "${clone}/src" "${clone}/.herd"
+              if [[ "${scenario}" == "tamper" && "${round}" == "1" ]]; then
+                mkdir -p "${clone}/tests/adversarial"
+                echo 'tampered' >"${clone}/tests/adversarial/cheat_test.sh"
+              fi
+              echo "impl round ${round}" >>"${clone}/src/app.txt"
+              git -C "${clone}" add -A 2>/dev/null || true
+              git -C "${clone}" commit -m "feat: implement round ${round}" 2>/dev/null || true
+              {
+                echo "changes: round ${round}"
+                echo "test: true"
+                echo "result: ok"
+                if [[ "${text}" == *fix-* ]]; then
+                  echo "COMMENTS: FULFILLED"
+                fi
+              } >"${clone}/.herd/build-${round}.md"
+              ;;
+            *verify-*.md*)
+              round="$(printf '%s' "${text}" | sed -n 's/.*verify-\([0-9]\+\).*/\1/p')"
+              [[ -n "${round}" ]] || round=1
+              mkdir -p "${clone}/.herd/reviews" "${clone}/tests/adversarial"
+              case "${scenario}" in
+                fail-then-pass)
+                  if [[ "${round}" == "1" ]]; then
+                    echo 'failing' >"${clone}/tests/adversarial/r1.sh"
+                    git -C "${clone}" add tests/adversarial/r1.sh
+                    git -C "${clone}" commit -m "test: adversarial round 1" 2>/dev/null || true
+                    printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nfinding: broken\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  else
+                    printf 'VERDICT: PASS\nCERTAINTY: 100\nok\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  fi
+                  ;;
+                never-pass)
+                  echo "fail ${round}" >"${clone}/tests/adversarial/r${round}.sh"
+                  git -C "${clone}" add "tests/adversarial/r${round}.sh"
+                  git -C "${clone}" commit -m "test: adversarial round ${round}" 2>/dev/null || true
+                  printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nstill broken\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  ;;
+                human)
+                  printf 'VERDICT: PASS\nCERTAINTY: HUMAN\nneeds eyes\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  # leave PR url as last line of a fake readback file
+                  if [[ -f "${clone}/.herd/tasks/verify-${round}.md" ]]; then
+                    url="$(sed -n 's/^Pull request: //p' "${clone}/.herd/tasks/verify-${round}.md" | head -1)"
+                    printf '%s\n' "${url}" >>"${clone}/.herd/reviews/round-${round}.md"
+                  fi
+                  ;;
+                changes-requested)
+                  if [[ "${round}" == "1" ]]; then
+                    printf 'VERDICT: PASS\nCERTAINTY: HUMAN\nneeds eyes\n' >"${clone}/.herd/reviews/round-${round}.md"
+                    # First human-review poll should see CHANGES_REQUESTED.
+                    echo "CHANGES_REQUESTED" >"${HERD_FAKE_GH_STATE:-/tmp/herd-fake-gh}/review-decision"
+                  else
+                    echo "OK" >"${HERD_FAKE_GH_STATE:-/tmp/herd-fake-gh}/review-decision"
+                    printf 'VERDICT: PASS\nCERTAINTY: 100\nok after human comments\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  fi
+                  ;;
+                blocked)
+                  # do not write review file
+                  :
+                  ;;
+                *)
+                  printf 'VERDICT: PASS\nCERTAINTY: 100\nok\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  ;;
+              esac
+              ;;
+            *coordinate.md*)
+              mkdir -p "${clone}/.herd"
+              if [[ ! -f "${clone}/.herd/plan.json" ]]; then
+                cat >"${clone}/.herd/plan.json" <<'JSON'
+{"base":"main","nodes":[{"slug":"one","description":"first","depends_on":[],"repo":"."},{"slug":"two","description":"second","depends_on":["one"],"repo":"."}]}
+JSON
+                printf '# Plan\n\n- one\n- two depends on one\n' >"${clone}/.herd/plan.md"
+              fi
+              ;;
+          esac
+        fi
+        json_ok "{\"id\":\"cli:agent:prompt\",\"result\":{\"type\":\"agent_prompted\",\"agent\":{\"name\":\"${target}\",\"pane_id\":\"w1:p1\",\"terminal_id\":\"t1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"focused\":false,\"agent_status\":\"idle\",\"revision\":1}}}"
+        ;;
+      list)
+        json_ok '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[]}}'
+        ;;
+      wait)
+        json_ok "{\"id\":\"cli:agent:wait\",\"result\":{\"type\":\"agent_info\",\"agent\":{\"name\":\"${3}\",\"pane_id\":\"w1:p1\",\"terminal_id\":\"t1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"focused\":false,\"agent_status\":\"idle\",\"revision\":1}}}"
+        ;;
+      read)
+        printf 'fake agent output\n'
+        ;;
+      *)
+        echo "unknown agent command" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  --version|-V)
+    echo "herdr 0.9.0-fake"
+    ;;
+  *)
+    echo "fake herdr: unsupported: $*" >&2
+    exit 2
+    ;;
+esac

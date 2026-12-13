@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/common.sh"
+HERD_TEAM_ROOT="${ROOT}"
+export HERD_TEAM_ROOT
+# shellcheck disable=SC1091
+source "${ROOT}/lib/config.sh"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/render.sh"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/status.sh"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/herdr.sh"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/plan.sh"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/feature.sh"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/workspace.sh"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/project.sh"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/coordinate.sh"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/setup.sh"
+
+usage() {
+  cat <<'EOF'
+herd-team — multi-agent feature pipeline on herdr
+
+Usage:
+  herd-team ws <new|adopt|sync|open|list|status> ...
+  herd-team project <new|import|adopt|upgrade> ...
+  herd-team feature "<description>" [--branch name]
+  herd-team coordinate "<goal>"
+  herd-team status
+  herd-team clean <slug>
+  herd-team setup-global
+  herd-team --help
+
+Global flags:
+  --dry-run   print actions without changing files
+  --force     overwrite existing files when a command allows it
+EOF
+}
+
+main() {
+  local -a args=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --dry-run) DRY_RUN=1; shift ;;
+      --force) FORCE=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  export DRY_RUN FORCE
+  set -- "${args[@]:-}"
+
+  local cmd="${1:-}"
+  shift || true
+  case "${cmd}" in
+    ws) cmd_ws "$@" ;;
+    project) cmd_project "$@" ;;
+    feature) cmd_feature "$@" ;;
+    coordinate) cmd_coordinate "$@" ;;
+    status) cmd_status "$@" ;;
+    clean) cmd_clean "$@" ;;
+    setup-global) cmd_setup_global "$@" ;;
+    new)
+      # backward-compatible alias
+      cmd_project_new "$@"
+      ;;
+    "")
+      usage
+      exit 2
+      ;;
+    *)
+      die "unknown command: ${cmd}"
+      ;;
+  esac
+}
+
+main "$@"

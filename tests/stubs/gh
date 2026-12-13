@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -euo pipefail
+STATE_DIR="${HERD_FAKE_GH_STATE:-/tmp/herd-fake-gh}"
+mkdir -p "${STATE_DIR}"
+printf '%s\n' "$*" >>"${STATE_DIR}/commands.log"
+
+emit_pr_json() {
+  local state url decision reviews
+  state="$(cat "${STATE_DIR}/pr-state" 2>/dev/null || echo OPEN)"
+  url="$(cat "${STATE_DIR}/pr-url" 2>/dev/null || echo "")"
+  decision="$(cat "${STATE_DIR}/review-decision" 2>/dev/null || echo OK)"
+  if [[ "${decision}" == "CHANGES_REQUESTED" ]]; then
+    reviews='[{"state":"CHANGES_REQUESTED"}]'
+  else
+    reviews='[]'
+  fi
+  jq -n --arg s "${state}" --arg url "${url}" --argjson reviews "${reviews}" \
+    '{state:$s,url:$url,number:1,reviews:$reviews}'
+}
+
+apply_jq_if_requested() {
+  local json="$1"
+  shift
+  local prev=""
+  local arg
+  for arg in "$@"; do
+    if [[ "${prev}" == "--jq" ]]; then
+      printf '%s\n' "${json}" | jq -r "${arg}"
+      return 0
+    fi
+    prev="${arg}"
+  done
+  printf '%s\n' "${json}"
+}
+
+case "${1:-}" in
+  pr)
+    case "${2:-}" in
+      create)
+        url="https://github.com/example/repo/pull/1"
+        echo "${url}" >"${STATE_DIR}/pr-url"
+        echo "OPEN" >"${STATE_DIR}/pr-state"
+        printf '%s\n' "${url}"
+        ;;
+      list)
+        if [[ -f "${STATE_DIR}/pr-url" ]]; then
+          jq -n --arg url "$(cat "${STATE_DIR}/pr-url")" '[{url:$url}]'
+        else
+          echo '[]'
+        fi
+        ;;
+      view)
+        apply_jq_if_requested "$(emit_pr_json)" "$@"
+        ;;
+      review)
+        echo "ok" >>"${STATE_DIR}/reviews.log"
+        ;;
+      merge)
+        echo "MERGED" >"${STATE_DIR}/pr-state"
+        ;;
+      *)
+        echo "fake gh pr: $*" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  api)
+    echo '[]'
+    ;;
+  repo)
+    echo "https://github.com/example/repo"
+    ;;
+  *)
+    echo "fake gh: $*" >&2
+    exit 1
+    ;;
+esac
