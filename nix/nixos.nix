@@ -81,7 +81,7 @@ in
       opencode
       pkgs.claude-code
       pkgs.codex
-      pkgs.gemini-cli
+      pkgs.antigravity-cli
       pkgs.grok-cli
       pkgs.herd-team
       (pkgs.writeShellScriptBin "opencode-attach" ''

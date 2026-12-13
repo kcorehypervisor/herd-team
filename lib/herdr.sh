@@ -38,17 +38,51 @@ herdr_pane_close() {
   herdr pane close "${pane_id}"
 }
 
+clamp_herdr_timeout() {
+  local timeout="$1"
+  # herdr 0.9.x rejects start/prompt timeouts outside (3000, 300000].
+  if [[ ! "${timeout}" =~ ^[0-9]+$ ]]; then
+    timeout=30000
+  fi
+  if (( timeout > 300000 )); then
+    timeout=300000
+  fi
+  if (( timeout <= 3000 )); then
+    timeout=30000
+  fi
+  printf '%s\n' "${timeout}"
+}
+
 herdr_agent_start() {
   local name="$1"
   local kind="$2"
   local pane="$3"
   local timeout="$4"
+  timeout="$(clamp_herdr_timeout "${timeout}")"
   shift 4
-  if [[ $# -gt 0 ]]; then
-    herdr agent start "${name}" --kind "${kind}" --pane "${pane}" --timeout "${timeout}" -- "$@"
-  else
-    herdr agent start "${name}" --kind "${kind}" --pane "${pane}" --timeout "${timeout}"
-  fi
+  # A new pane is not an available shell until its prompt is up.
+  # herdr 0.9.5 returns agent_pane_busy in that window.
+  local attempt=0
+  local err=""
+  while (( attempt < 40 )); do
+    if [[ $# -gt 0 ]]; then
+      if err="$(herdr agent start "${name}" --kind "${kind}" --pane "${pane}" --timeout "${timeout}" -- "$@" 2>&1)"; then
+        return 0
+      fi
+    else
+      if err="$(herdr agent start "${name}" --kind "${kind}" --pane "${pane}" --timeout "${timeout}" 2>&1)"; then
+        return 0
+      fi
+    fi
+    if [[ "${err}" != *agent_pane_busy* ]]; then
+      printf '%s\n' "${err}" >&2
+      return 1
+    fi
+    attempt=$((attempt + 1))
+    sleep 0.25
+  done
+  printf '%s\n' "${err}" >&2
+  return 1
 }
 
 herdr_agent_start_role() {
@@ -74,6 +108,7 @@ herdr_agent_prompt_wait() {
   local target="$1"
   local text="$2"
   local timeout="$3"
+  timeout="$(clamp_herdr_timeout "${timeout}")"
   herdr agent prompt "${target}" "${text}" --wait --timeout "${timeout}" >/dev/null
 }
 

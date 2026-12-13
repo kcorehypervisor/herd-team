@@ -137,7 +137,7 @@ cmd_project_new() {
     return 0
   fi
   mkdir -p "${dest}"
-  git -C "${dest}" init
+  git -C "${dest}" init -b main
   seed_project_files "${dest}"
   if [[ ! -f "${dest}/.gitignore" ]]; then
     printf '.herd/\nopencode.json\nopencode.jsonc\n.opencode/\n.env\n' >"${dest}/.gitignore"

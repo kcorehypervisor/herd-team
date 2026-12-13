@@ -10,7 +10,7 @@
   claude-code,
   codex,
   grok-cli,
-  gemini-cli,
+  antigravity-cli,
 }:
 
 stdenvNoCC.mkDerivation {
@@ -37,7 +37,7 @@ stdenvNoCC.mkDerivation {
           claude-code
           codex
           grok-cli
-          gemini-cli
+          antigravity-cli
         ]
       } \
       --set HERD_TEAM_ROOT $out/share/herd-team \

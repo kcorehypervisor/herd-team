@@ -1,6 +1,6 @@
 # herd-team global rules
 
-Shared always-on instructions for Claude CLI, Codex, Gemini CLI, and OpenCode.
+Shared always-on instructions for Claude CLI, Codex, Antigravity CLI, and OpenCode.
 
 - Prefer evidence before the first edit.
 - Do not weaken adversarial tests to get green.

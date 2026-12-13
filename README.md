@@ -34,7 +34,7 @@ imports = [ inputs.herd-team.homeManagerModules.default ];
 programs.herd-team.enable = true;
 ```
 
-That installs OpenCode **2.5.1** (pinned), `ht`, **Claude Code**, **Codex**, **Gemini CLI**, and **Grok CLI**. It starts `opencode-web.service`, provides `opencode-attach` / `openc`, and writes one copy of rules/skills/memory with CLI-convention symlinks.
+That installs OpenCode **2.5.1** (pinned), `ht`, **Claude Code**, **Codex**, **Antigravity CLI** (`agy`), and **Grok CLI**. It starts `opencode-web.service`, provides `opencode-attach` / `openc`, and writes one copy of rules/skills/memory with CLI-convention symlinks.
 
 Put `herdr` on `PATH` (nixpkgs `herdr` 0.9.0) and start a herdr server.
 
@@ -45,9 +45,9 @@ Put `herdr` on `PATH` (nixpkgs `herdr` 0.9.0) and start a herdr server.
 | Anthropic | `claude` | Claude CLI **Opus 4.5** |
 | OpenAI | `codex` | Codex CLI **Sol** |
 | DeepSeek / local Qwen | `opencode` | DeepSeek V4 Pro or `ml350/qwen25-coder-14b` |
-| Gemini | `gemini` | Gemini CLI |
+| Gemini | `agy` | Antigravity CLI **Gemini 4 Hydrogen (high)** |
 
-Pipeline: designer and verifier = Claude CLI **Opus 4.5**. Programmer = OpenCode **DeepSeek**. Coordinator = Claude CLI Opus 4.5. Do not run Opus or Sol through OpenCode.
+Pipeline: designer = Claude CLI **Opus 4.5**. Programmer = OpenCode **DeepSeek**. Verifier = Antigravity CLI **Gemini 4 Hydrogen (high)**. Coordinator = Claude CLI Opus 4.5. Do not run Opus or Sol through OpenCode.
 
 Skills are recipes. Memory (`memory/shared.md`) is harness quirks. They are not substitutes.
 
@@ -62,7 +62,7 @@ nix profile install github:kcorehypervisor/herd-team
 ```bash
 claude auth login     # Opus 4.5 via Claude CLI
 codex                 # Sol via Codex CLI
-gemini                # Gemini CLI
+agy                   # Antigravity CLI (Google)
 export DEEPSEEK_API_KEY=...   # OpenCode programmer
 ```
 

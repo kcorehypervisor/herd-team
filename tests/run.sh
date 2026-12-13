@@ -199,12 +199,12 @@ test_feature_pass_round1() {
     || fail "designer kind"
   grep -E 'agent start p-add-hello --kind opencode' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
     || fail "programmer kind"
-  grep -E 'agent start v-add-hello --kind claude' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+  grep -E 'agent start v-add-hello --kind agy' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
     || fail "verifier kind"
-  grep -E 'agent start d-add-hello --kind claude .* -- --model opus-4.5' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
-    || fail "designer opus-4.5 argv"
-  grep -E 'agent start v-add-hello --kind claude .* -- --model opus-4.5' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
-    || fail "verifier opus-4.5 argv"
+  grep -E 'agent start d-add-hello --kind claude .* -- --model claude-opus-4-5' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+    || fail "designer claude-opus-4-5 argv"
+  grep -E 'agent start v-add-hello --kind agy .* -- --model gemini-4-hydrogen-high' "${HERD_FAKE_STATE}/commands.log" >/dev/null \
+    || fail "verifier gemini-4-hydrogen-high argv"
   local clone
   clone="$(cat "${proj}/.herd/runs/add-hello/clone")"
   [[ ! -f "${clone}/.herd/opencode/designer.json" ]] || fail "designer should not get OPENCODE_CONFIG"

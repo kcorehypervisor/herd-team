@@ -17,7 +17,7 @@ let
   defaultModels = {
     designer = "opus-4.5";
     programmer = "deepseek/deepseek-v4-pro";
-    verifier = "opus-4.5";
+    verifier = "gemini-4-hydrogen-high";
     coordinator = "opus-4.5";
   };
 
@@ -144,7 +144,7 @@ in
     installCliTools = mkOption {
       type = types.bool;
       default = true;
-      description = "Install claude-code, codex, gemini-cli, grok-cli, and pinned opencode";
+      description = "Install claude-code, codex, antigravity-cli, grok-cli, and pinned opencode";
     };
 
     models = mkOption {
@@ -214,7 +214,7 @@ in
         pkgs.opencode
         pkgs.claude-code
         pkgs.codex
-        pkgs.gemini-cli
+        pkgs.antigravity-cli
         pkgs.grok-cli
       ];
 

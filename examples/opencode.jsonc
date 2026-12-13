@@ -3,7 +3,7 @@
   // Public example. OpenCode is DeepSeek (and host-only local Qwen).
   // No OpenAI, no xAI, no LAN URLs, no API keys.
   // Claude CLI: `claude auth login` (Opus). Codex CLI: `codex` (Sol).
-  // Gemini CLI: `gemini`. DeepSeek: export DEEPSEEK_API_KEY.
+  // Antigravity CLI: `agy`. DeepSeek: export DEEPSEEK_API_KEY.
   "model": "deepseek/deepseek-v4-pro",
   "permission": "allow",
   "provider": {

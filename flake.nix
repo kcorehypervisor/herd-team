@@ -31,6 +31,7 @@
         packages.default = pkgs.herd-team;
         packages.herd-team = pkgs.herd-team;
         packages.opencode = pkgs.opencode;
+        packages.antigravity-cli = pkgs.antigravity-cli;
 
         apps.default = {
           type = "app";
@@ -47,7 +48,7 @@
             claude-code
             codex
             grok-cli
-            gemini-cli
+            antigravity-cli
             shellcheck
             bats
           ];
@@ -75,7 +76,7 @@
                 models = {
                   designer = "opus-4.5";
                   programmer = "deepseek/deepseek-v4-pro";
-                  verifier = "opus-4.5";
+                  verifier = "gemini-4-hydrogen-high";
                   coordinator = "opus-4.5";
                 };
                 workspaces.acme = {

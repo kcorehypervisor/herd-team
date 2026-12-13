@@ -10,6 +10,7 @@ harness quirks that do not fit a recipe.
   allow` or an equivalent YOLO/skip-approvals mode.
 - OpenCode remembers the last session model. Do not use OpenCode for Opus or
   Sol. OpenCode is DeepSeek and local Qwen only.
-- Claude CLI stays on Opus 4.5. Codex stays on Sol. Do not toggle those mid-session
-  to chase another vendor's model. Designer and verifier are Claude CLI. Programmer
-  is OpenCode/DeepSeek.
+- Claude CLI stays on Opus 4.5. Codex stays on Sol. Antigravity stays on
+  Gemini 4 Hydrogen. Do not toggle those mid-session to chase another vendor's
+  model. Designer is Claude CLI. Verifier is Antigravity. Programmer is
+  OpenCode/DeepSeek.

@@ -62,10 +62,11 @@ Kinds on 0.9.0 include: `pi`, `claude`, `codex`, `gemini`, `cursor`,
 `kimi`, `kiro`, `droid`, `amp`, `grok`, `hermes`, `kilo`, `qodercli`,
 `qwen`, `maki`, `muse`.
 
-Defaults: designer/verifier `--kind claude -- --model opus-4.5`;
+Defaults: designer `--kind claude -- --model claude-opus-4-5`;
+verifier `--kind agy -- --model gemini-4-hydrogen-high --mode accept-edits`;
 programmer `--kind opencode` (DeepSeek or local Qwen). Coordinator is
-Claude CLI Opus 4.5. Codex is `--kind codex` (`sol`). Gemini is `--kind
-gemini`. Allowed kinds: `claude`, `codex`, `opencode`, `gemini`, `grok`.
+Claude CLI Opus 4.5. Codex is `--kind codex` (`sol`). Google is `--kind
+agy` (Antigravity CLI, command `agy`). Allowed kinds: `claude`, `codex`, `opencode`, `agy`, `grok`.
 
 Names: `[a-z][a-z0-9_-]{0,31}`, unique among live agents.
 
