@@ -14,6 +14,7 @@
     }:
     let
       overlay = final: prev: {
+        opencode = final.callPackage ./nix/opencode.nix { };
         herd-team = final.callPackage ./nix/package.nix { };
       };
     in
@@ -23,11 +24,13 @@
         pkgs = import nixpkgs {
           inherit system;
           overlays = [ overlay ];
+          config.allowUnfree = true;
         };
       in
       {
         packages.default = pkgs.herd-team;
         packages.herd-team = pkgs.herd-team;
+        packages.opencode = pkgs.opencode;
 
         apps.default = {
           type = "app";
@@ -41,12 +44,16 @@
             git
             gh
             opencode
+            claude-code
+            codex
+            grok-cli
             shellcheck
             bats
           ];
           HERD_TEAM_ROOT = "${self}";
           HERD_TEAM_TEMPLATES = "${self}/templates";
           HERD_TEAM_PROMPTS = "${self}/prompts";
+          OPENCODE_CLAUDE_PATH = pkgs.lib.getExe pkgs.claude-code;
         };
 
         checks.shellcheck =
@@ -59,7 +66,6 @@
               touch $out
             '';
 
-        # Evaluate homeManagerModules.default with sample options (pure Nix; no nested nix).
         checks.hm-module-options =
           let
             fakeConfig = {
@@ -87,7 +93,6 @@
               lib = pkgs.lib;
               config = fakeConfig;
             };
-            # Force the module and package expression to evaluate.
             _pkg = builtins.unsafeDiscardStringContext (builtins.readFile ./nix/package.nix);
             _ok = mod.options.programs.herd-team.enable != null && _pkg != "";
           in
@@ -101,5 +106,9 @@
     // {
       overlays.default = overlay;
       homeManagerModules.default = import ./nix/home-manager.nix;
+      nixosModules.default = {
+        imports = [ ./nix/nixos.nix ];
+        nixpkgs.overlays = [ overlay ];
+      };
     };
 }

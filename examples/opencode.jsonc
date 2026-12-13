@@ -1,8 +1,12 @@
 {
   "$schema": "https://opencode.ai/config.json",
   // Public example only. No API keys, no LAN endpoints, no personal MCP servers.
-  // Claude: run `claude auth login`, then `opencode auth login claude-agent`.
-  // DeepSeek: export DEEPSEEK_API_KEY before starting OpenCode.
+  // Claude CLI: `claude auth login`, then `opencode auth login claude-agent`.
+  // Codex CLI: `codex` on PATH. OpenAI API: export OPENAI_API_KEY, or
+  //   `opencode auth login` + ChatGPT for subscription Codex models.
+  // Grok CLI: `grok` on PATH. xAI API: export XAI_API_KEY, or
+  //   `opencode auth login` + xAI / SuperGrok.
+  // DeepSeek: export DEEPSEEK_API_KEY.
   "model": "claude-agent/opus",
   "permission": "allow",
   "provider": {
@@ -29,6 +33,53 @@
               "type": "enabled"
             }
           }
+        },
+        "deepseek-v4-flash": {
+          "name": "DeepSeek V4 Flash",
+          "limit": {
+            "context": 1048576,
+            "output": 262144
+          },
+          "interleaved": {
+            "field": "reasoning_content"
+          },
+          "options": {
+            "reasoningEffort": "high",
+            "thinking": {
+              "type": "enabled"
+            }
+          }
+        }
+      }
+    },
+    "openai": {
+      "npm": "@ai-sdk/openai",
+      "name": "OpenAI",
+      "options": {
+        "apiKey": "{env:OPENAI_API_KEY}"
+      },
+      "models": {
+        "gpt-5.2-codex": {
+          "name": "GPT 5.2 Codex"
+        },
+        "gpt-5.1-codex": {
+          "name": "GPT 5.1 Codex"
+        }
+      }
+    },
+    "xai": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "xAI",
+      "options": {
+        "baseURL": "https://api.x.ai/v1",
+        "apiKey": "{env:XAI_API_KEY}"
+      },
+      "models": {
+        "grok-4": {
+          "name": "Grok 4"
+        },
+        "grok-3": {
+          "name": "Grok 3"
         }
       }
     }

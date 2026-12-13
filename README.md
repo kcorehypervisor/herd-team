@@ -10,40 +10,64 @@ Multi-agent feature pipeline on [herdr](https://herdr.dev). A deterministic bash
 
 ## Install on NixOS
 
-```bash
-git clone git@github.com:kcorehypervisor/herd-team.git /mnt/data/dev/herd-team
-cd /mnt/data/dev/herd-team
-nix profile install .
-```
-
-Put `herdr` on `PATH` (nixpkgs `herdr` 0.9.0) and start a server with `herdr`. The herdr server must also see `opencode` and `claude` on its `PATH`.
-
-Home Manager module (symlinks individual files under `~/.config/opencode/`, never the whole directory):
+Add this flake as an input, apply `overlays.default`, then enable the NixOS and Home Manager modules:
 
 ```nix
-programs.herd-team.enable = true;
-programs.herd-team.models = {
-  designer = "claude-agent/opus";
-  programmer = "deepseek/deepseek-v4-pro";
-  verifier = "claude-agent/opus";
-  coordinator = "claude-agent/opus";
+# flake.nix inputs
+herd-team.url = "github:kcorehypervisor/herd-team";
+
+# NixOS
+imports = [ inputs.herd-team.nixosModules.default ];
+services.herd-team = {
+  enable = true;
+  user = "rtacconi";
+  home = "/home/rtacconi";
+  server = {
+    enable = true;
+    bindAddress = "192.168.40.10";
+    port = 4096;
+  };
 };
+
+# Home Manager
+imports = [ inputs.herd-team.homeManagerModules.default ];
+programs.herd-team.enable = true;
 ```
 
-Non-NixOS:
+That installs OpenCode **2.5.1** (pinned), `herd-team`, **Claude Code** (`claude`), **Codex** (`codex`), and **Grok CLI** (`grok`). It also starts `opencode-web.service`, provides `opencode-attach` / `openc`, and writes `~/.config/opencode/opencode.json` plus role skills.
+
+Put `herdr` on `PATH` (nixpkgs `herdr` 0.9.0) and start a herdr server. The OpenCode server gets `OPENCODE_CLAUDE_PATH` from the module.
+
+Optional profile install without NixOS modules:
 
 ```bash
-nix run . -- setup-global
+nix profile install github:kcorehypervisor/herd-team
 ```
 
-### Claude subscription
+### Auth
 
-Designer, verifier, and coordinator use `claude-agent/opus`. That provider runs the `claude` binary and bills your Claude subscription. No API key belongs in git.
+Designer / verifier / coordinator default to `claude-agent/opus` (Claude subscription via the CLI):
 
 ```bash
 claude auth login
 opencode auth login claude-agent
 opencode models   # must list claude-agent/opus
+```
+
+Codex CLI and OpenAI API:
+
+```bash
+codex          # interactive Codex CLI
+export OPENAI_API_KEY=...   # Platform API models in opencode.json
+# or: opencode auth login   # ChatGPT / Codex subscription sign-in
+```
+
+Grok CLI and xAI API:
+
+```bash
+grok
+export XAI_API_KEY=...
+# or: opencode auth login   # xAI / SuperGrok
 ```
 
 DeepSeek for the programmer:
@@ -52,7 +76,9 @@ DeepSeek for the programmer:
 export DEEPSEEK_API_KEY=...
 ```
 
-See [examples/opencode.jsonc](examples/opencode.jsonc). It has no secrets.
+Server basic auth (optional): `~/.config/opencode/server.env` with `OPENCODE_SERVER_USERNAME` / `OPENCODE_SERVER_PASSWORD`.
+
+See [examples/opencode.jsonc](examples/opencode.jsonc). It has no secrets and no LAN endpoints. Host-only MCP or LAN providers go in `programs.herd-team.mcp` / `.providers` on the machine.
 
 ## Quick start
 
@@ -233,7 +259,7 @@ bash tests/run.sh
 - The script does not resolve rebase conflicts.
 - `clean` does not delete branches or PRs.
 - The coordinator can still write code if it ignores its task file; the script only checks the task and that feature commits come from the feature clone.
-- Claude login stays in `~/.claude`; DeepSeek keys stay in the environment. Neither is committed.
+- Claude login stays in `~/.claude`; DeepSeek / OpenAI / xAI keys stay in the environment or `opencode auth`. None are committed.
 - The PR URL in the verifier pane is plain text. herdr 0.9.0 help has no hyperlink command.
 - Parallel PRs in one wave can conflict if nodes share files. The coordinator prompt requires disjoint areas; the script does not check paths.
 

@@ -7,6 +7,9 @@
   git,
   gh,
   opencode,
+  claude-code,
+  codex,
+  grok-cli,
 }:
 
 stdenvNoCC.mkDerivation {
@@ -23,10 +26,22 @@ stdenvNoCC.mkDerivation {
     cp -R bin lib prompts templates skills team.conf examples $out/share/herd-team/
     chmod +x $out/share/herd-team/bin/herd-team
     makeWrapper $out/share/herd-team/bin/herd-team $out/bin/herd-team \
-      --prefix PATH : ${lib.makeBinPath [ bash jq git gh opencode ]} \
+      --prefix PATH : ${
+        lib.makeBinPath [
+          bash
+          jq
+          git
+          gh
+          opencode
+          claude-code
+          codex
+          grok-cli
+        ]
+      } \
       --set HERD_TEAM_ROOT $out/share/herd-team \
       --set HERD_TEAM_TEMPLATES $out/share/herd-team/templates \
-      --set HERD_TEAM_PROMPTS $out/share/herd-team/prompts
+      --set HERD_TEAM_PROMPTS $out/share/herd-team/prompts \
+      --set OPENCODE_CLAUDE_PATH ${lib.getExe claude-code}
     runHook postInstall
   '';
 

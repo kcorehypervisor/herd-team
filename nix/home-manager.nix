@@ -21,6 +21,84 @@ let
     coordinator = "claude-agent/opus";
   };
 
+  defaultProviders = {
+    deepseek = {
+      npm = "@ai-sdk/openai-compatible";
+      name = "DeepSeek";
+      options = {
+        baseURL = "https://api.deepseek.com/v1";
+        apiKey = "{env:DEEPSEEK_API_KEY}";
+      };
+      models = {
+        deepseek-v4-pro = {
+          name = "DeepSeek V4 Pro";
+          limit = {
+            context = 1048576;
+            output = 262144;
+          };
+          interleaved = {
+            field = "reasoning_content";
+          };
+          options = {
+            reasoningEffort = "high";
+            thinking = {
+              type = "enabled";
+            };
+          };
+        };
+        deepseek-v4-flash = {
+          name = "DeepSeek V4 Flash";
+          limit = {
+            context = 1048576;
+            output = 262144;
+          };
+          interleaved = {
+            field = "reasoning_content";
+          };
+          options = {
+            reasoningEffort = "high";
+            thinking = {
+              type = "enabled";
+            };
+          };
+        };
+      };
+    };
+    # OpenAI Platform API (Codex models when keyed that way). Prefer
+    # `opencode auth login` + ChatGPT for subscription Codex usage.
+    openai = {
+      npm = "@ai-sdk/openai";
+      name = "OpenAI";
+      options = {
+        apiKey = "{env:OPENAI_API_KEY}";
+      };
+      models = {
+        "gpt-5.2-codex" = {
+          name = "GPT 5.2 Codex";
+        };
+        "gpt-5.1-codex" = {
+          name = "GPT 5.1 Codex";
+        };
+      };
+    };
+    xai = {
+      npm = "@ai-sdk/openai-compatible";
+      name = "xAI";
+      options = {
+        baseURL = "https://api.x.ai/v1";
+        apiKey = "{env:XAI_API_KEY}";
+      };
+      models = {
+        "grok-4" = {
+          name = "Grok 4";
+        };
+        "grok-3" = {
+          name = "Grok 3";
+        };
+      };
+    };
+  };
+
   skillDirs = {
     designer = ../skills/designer;
     programmer = ../skills/programmer;
@@ -30,30 +108,33 @@ let
   };
 
   opencodeJson = pkgs.writeText "herd-team-opencode.json" (
-    builtins.toJSON {
-      "$schema" = "https://opencode.ai/config.json";
-      model = cfg.models.designer;
-      permission = "allow";
-      provider = cfg.providers;
-      agents = {
-        designer = {
-          description = "herd-team designer";
-          model = cfg.models.designer;
+    builtins.toJSON (
+      {
+        "$schema" = "https://opencode.ai/config.json";
+        model = cfg.models.designer;
+        permission = "allow";
+        provider = cfg.providers;
+        agents = {
+          designer = {
+            description = "herd-team designer";
+            model = cfg.models.designer;
+          };
+          programmer = {
+            description = "herd-team programmer";
+            model = cfg.models.programmer;
+          };
+          verifier = {
+            description = "herd-team adversarial verifier";
+            model = cfg.models.verifier;
+          };
+          coordinator = {
+            description = "herd-team coordinator";
+            model = cfg.models.coordinator;
+          };
         };
-        programmer = {
-          description = "herd-team programmer";
-          model = cfg.models.programmer;
-        };
-        verifier = {
-          description = "herd-team adversarial verifier";
-          model = cfg.models.verifier;
-        };
-        coordinator = {
-          description = "herd-team coordinator";
-          model = cfg.models.coordinator;
-        };
-      };
-    }
+      }
+      // lib.optionalAttrs (cfg.mcp != { }) { mcp = cfg.mcp; }
+    )
   );
 
   agentsMd =
@@ -70,15 +151,17 @@ let
         - Ask when a requirement has two reasonable readings.
       '';
 
-  workspaceManifest = name: ws: pkgs.writeText "herd-team-workspace-${name}.json" (builtins.toJSON {
-    name = name;
-    path = ws.path;
-    projects = map (r: {
-      name = r.name;
-      url = r.url;
-      path = r.name;
-    }) ws.repos;
-  });
+  workspaceManifest =
+    name: ws:
+    pkgs.writeText "herd-team-workspace-${name}.json" (builtins.toJSON {
+      name = name;
+      path = ws.path;
+      projects = map (r: {
+        name = r.name;
+        url = r.url;
+        path = r.name;
+      }) ws.repos;
+    });
 in
 {
   options.programs.herd-team = {
@@ -90,6 +173,12 @@ in
       description = "herd-team package";
     };
 
+    installCliTools = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Also install claude-code, codex, grok-cli, and the pinned opencode into the user profile";
+    };
+
     models = mkOption {
       type = types.attrsOf types.str;
       default = defaultModels;
@@ -98,22 +187,14 @@ in
 
     providers = mkOption {
       type = types.attrs;
-      default = {
-        deepseek = {
-          npm = "@ai-sdk/openai-compatible";
-          name = "DeepSeek";
-          options = {
-            baseURL = "https://api.deepseek.com/v1";
-            apiKey = "{env:DEEPSEEK_API_KEY}";
-          };
-          models = {
-            deepseek-v4-pro = {
-              name = "DeepSeek V4 Pro";
-            };
-          };
-        };
-      };
+      default = defaultProviders;
       description = "OpenCode provider definitions written to ~/.config/opencode/opencode.json";
+    };
+
+    mcp = mkOption {
+      type = types.attrs;
+      default = { };
+      description = "Optional OpenCode MCP server map (host-specific; keep secrets out of git)";
     };
 
     agentsText = mkOption {
@@ -159,7 +240,16 @@ in
   };
 
   config = mkIf cfg.enable {
-    home.packages = [ cfg.package ];
+    home.packages =
+      [ cfg.package ]
+      ++ lib.optionals cfg.installCliTools [
+        pkgs.opencode
+        pkgs.claude-code
+        pkgs.codex
+        pkgs.grok-cli
+      ];
+
+    home.sessionVariables.OPENCODE_CLAUDE_PATH = lib.getExe pkgs.claude-code;
 
     # Symlink individual files only — never the whole opencode directory.
     xdg.configFile = {
