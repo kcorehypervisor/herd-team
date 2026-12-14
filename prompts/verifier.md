@@ -8,11 +8,16 @@ Base branch: {{BASE}}
 Adversarial tests: {{ADV_DIR}}
 Test command: {{TEST_CMD}}
 Pull request: {{PR_URL}}
+Build report: {{BUILD}}
+Previous review: {{PREV_REVIEW}}
+Design rulings this round: {{RULINGS}}
 
 Read and follow the adversarial-verifier skill. Load `workspace-rules` if available.
 Workspace rules file: {{WORKSPACE_AGENTS}}
 
 Assume the diff against {{BASE}} is broken.
+Check every finding of the previous review again, and rule on any dispute in the build report.
+A design ruling changes the design: where it does, update or remove your own adversarial test so it tests the design as it now reads, commit that separately, and say so in the review. Do not fail the programmer for following a ruling.
 Prove each finding above minor with a failing test under `{{ADV_DIR}}`.
 Commit only those tests. Never edit the implementation.
 

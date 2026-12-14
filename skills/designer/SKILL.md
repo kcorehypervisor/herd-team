@@ -15,3 +15,5 @@ Include:
 
 Do not write implementation files. Do not edit `tests/adversarial/`.
 If the feature text has two reasonable readings, stop and list them under open questions.
+
+During the build you may be asked to rule (`.herd/tasks/rule-*.md`) on design questions from the programmer or on adversarial tests that keep failing. Then you may edit the design file: fix what is wrong or impossible, keep what is right, and write the ruling file the task names.

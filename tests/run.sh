@@ -472,9 +472,12 @@ test_one_driver_per_run() {
   if (cd "${proj}" && "${HT}" resume solo-run 2>/dev/null); then
     kill "${holder}"; fail "second driver should refuse"
   fi
-  (cd "${proj}" && "${HT}" status) | grep -q "pid ${holder}" || { kill "${holder}"; fail "status shows driver"; }
+  local st
+  st="$(cd "${proj}" && "${HT}" status)"
+  grep -q "pid ${holder}" <<<"${st}" || { kill "${holder}"; fail "status shows driver"; }
   kill "${holder}"; wait "${holder}" 2>/dev/null || true
-  (cd "${proj}" && "${HT}" status) | grep -q 'DEAD' || fail "status should show a dead driver"
+  st="$(cd "${proj}" && "${HT}" status)"
+  grep -q 'DEAD' <<<"${st}" || fail "status should show a dead driver"
   pass "one driver per run, and status shows a dead one"
 }
 
@@ -524,6 +527,57 @@ test_detach_returns_at_once() {
   pass "detached driver returns at once"
 }
 
+test_design_question_goes_to_designer() {
+  setup_path
+  export HERD_FAKE_SCENARIO=design-question
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && "${HT}" feature "ask the designer")
+  local clone
+  clone="$(cat "${proj}/.herd/runs/ask-the-designer/clone")"
+  assert_eq "$(cat "${proj}/.herd/runs/ask-the-designer/status")" "merged" "ruled run merges"
+  grep -q 'ruled build-1' "${HERD_FAKE_STATE}/rulings.log" || fail "designer was not asked to rule"
+  grep -q 'DESIGN-QUESTION: 2.4' "${clone}/.herd/tasks/rule-build-1.md" || fail "ruling task carries the question"
+  grep -q 'Design rulings this round: .herd/rulings/build-1.md' "${clone}/.herd/tasks/verify-1.md" || fail "verifier gets the ruling"
+  grep -q 'designer ruling (build, round 1)' "${HERD_FAKE_GH_STATE}/commands.log" 2>/dev/null \
+    || grep -q 'designer ruling' "${proj}/.herd/runs/ask-the-designer/log/events.log" || fail "ruling posted"
+  pass "DESIGN-QUESTION goes to the designer before the verifier"
+}
+
+test_stuck_test_goes_to_designer() {
+  setup_path
+  export HERD_FAKE_SCENARIO=stuck
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && MAX_ROUNDS=0 "${HT}" feature "stuck once")
+  local clone
+  clone="$(cat "${proj}/.herd/runs/stuck-once/clone")"
+  assert_eq "$(cat "${proj}/.herd/runs/stuck-once/status")" "merged" "stuck run merges after ruling"
+  grep -q 'ruled review-2' "${HERD_FAKE_STATE}/rulings.log" || fail "stuck test should go to the designer after 2 reviews"
+  grep -q 'test_never' "${clone}/.herd/tasks/rule-review-2.md" || fail "ruling task names the stuck test"
+  grep -q 'Design rulings to follow (they override the review where they differ): .herd/rulings/review-2.md' \
+    "${clone}/.herd/tasks/fix-3.md" || fail "fix round gets the ruling"
+  grep -q 'p-stuck-once /new' "${HERD_FAKE_STATE}/sessions.log" || fail "programmer gets a fresh session each round"
+  pass "a test stuck for STUCK_ROUNDS reviews goes to the designer"
+}
+
+test_stuck_after_ruling_stops() {
+  setup_path
+  export HERD_FAKE_SCENARIO=stuck-forever
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  if (cd "${proj}" && MAX_ROUNDS=0 "${HT}" feature "stuck forever"); then
+    fail "a test stuck after the ruling should stop the run"
+  fi
+  assert_eq "$(cat "${proj}/.herd/runs/stuck-forever/status")" "failed:stuck" "stuck after ruling"
+  grep -q 'test_never' "${proj}/.herd/runs/stuck-forever/stuck-tests" || fail "stuck tests recorded"
+  assert_eq "$(grep -c ruled "${HERD_FAKE_STATE}/rulings.log")" "1" "designer asked once"
+  pass "a test still stuck after the ruling needs a person"
+}
+
 main() {
   test_render_special_chars
   test_ws_new_idempotent
@@ -547,6 +601,9 @@ main() {
   test_one_driver_per_run
   test_resume_all_restarts_dead_drivers
   test_detach_returns_at_once
+  test_design_question_goes_to_designer
+  test_stuck_test_goes_to_designer
+  test_stuck_after_ruling_stops
   test_certainty_human
   test_changes_requested
   test_import_local_bare

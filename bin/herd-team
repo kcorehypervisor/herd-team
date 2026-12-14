@@ -22,6 +22,8 @@ source "${ROOT}/lib/feature.sh"
 # shellcheck disable=SC1091
 source "${ROOT}/lib/driver.sh"
 # shellcheck disable=SC1091
+source "${ROOT}/lib/rulings.sh"
+# shellcheck disable=SC1091
 source "${ROOT}/lib/workspace.sh"
 # shellcheck disable=SC1091
 source "${ROOT}/lib/project.sh"

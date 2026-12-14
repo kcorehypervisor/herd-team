@@ -205,13 +205,13 @@ sequenceDiagram
 
 ## Status values
 
-`running`, `fixing:round-<n>`, `blocked:<agent>`, `blocked:<agent>:idle` (nudged `IDLE_NUDGE_MAX` times and still idle), `blocked:design-approval`, `blocked:needs-merge:<dep>`, `blocked:human-review`, `passed`, `pr-open`, `merged`, `failed:<reason>`
+`running`, `fixing:round-<n>`, `ruling:<build|review>-<n>`, `blocked:<agent>`, `blocked:<agent>:idle` (nudged `IDLE_NUDGE_MAX` times and still idle), `blocked:design-approval`, `blocked:needs-merge:<dep>`, `blocked:human-review`, `passed`, `pr-open`, `merged`, `failed:<reason>`
 
 ## Config
 
 Layers: built-in defaults → `~/.config/herd-team/team.conf` → repo `.herd-team.conf`.
 
-Important keys: `BASE_BRANCH`, `MAX_ROUNDS` (0 = loop until PASS), `MAX_PARALLEL` (0 = whole wave), `BLOCK_WAIT`, `OPEN_PR`, `DESIGN_APPROVAL`, `TEST_CMD`, `IDLE_NUDGE` / `IDLE_NUDGE_MAX`, `ADV_TEST_DIR`, `WORKSPACE_ROOT`, role `*_KIND` / `*_MODEL` / `*_TIMEOUT`.
+Important keys: `BASE_BRANCH`, `MAX_ROUNDS` (0 = loop until PASS), `MAX_PARALLEL` (0 = whole wave), `BLOCK_WAIT`, `OPEN_PR`, `DESIGN_APPROVAL`, `TEST_CMD`, `IDLE_NUDGE` / `IDLE_NUDGE_MAX`, `STUCK_ROUNDS`, `FRESH_SESSION_PER_ROUND`, `ADV_TEST_DIR`, `WORKSPACE_ROOT`, role `*_KIND` / `*_MODEL` / `*_TIMEOUT`.
 
 Programmer and verifier must differ in kind, model, or args.
 
@@ -251,6 +251,19 @@ All mutating commands support `--dry-run`. Overwrites require `--force`.
 `--detach` runs the driver in its own session and logs to `.herd/runs/<slug>/log/driver.log`, so closing the terminal does not stop the loop.
 
 If all three agents are gone (herdr restarted, host rebooted), resume starts them again in a new herdr workspace; the work is in the clone's handoff files. If only some are gone the run becomes `failed:agents-gone`.
+
+### The designer stays in the loop
+
+The programmer and the verifier cannot change the design. A design that is wrong or impossible (say, a kernel option the architecture forces on) would otherwise loop forever or be hacked around. Two things send a point back to the designer:
+
+- **Design questions.** The programmer writes `DESIGN-QUESTION: <section>: <why>. Proposal: <instead>` lines in `.herd/build-<n>.md` instead of working around the design. Before the verifier runs, ht prompts the designer with `.herd/tasks/rule-build-<n>.md`.
+- **Stuck tests.** An adversarial test cited (`::test_name`) in `STUCK_ROUNDS` consecutive reviews (default 2) goes to the designer with `.herd/tasks/rule-review-<n>.md`. If the same test is still failing `STUCK_ROUNDS - 1` rounds after that ruling, the run stops as `failed:stuck` and lists the tests in `.herd/runs/<slug>/stuck-tests`.
+
+The designer rules `CHANGE` (edits and commits the design) or `KEEP` (says what the programmer must do) in `.herd/rulings/<build|review>-<n>.md`, ending with `RULINGS: DONE`. ht posts the ruling on the PR. The verifier's next task names the ruling and the previous review; the verifier updates its own tests to the changed design. The next fix task names the ruling too.
+
+### Long loops
+
+Fix tasks ask the programmer to commit after each finding and to start the build report with a table of findings. With `FRESH_SESSION_PER_ROUND=1` (default) ht sends `/new` (opencode, codex) or `/clear` (claude) to the programmer and verifier before each new round, so a long loop does not overflow their context; everything a round needs is in its files.
 
 ### Unattended recovery
 

@@ -102,6 +102,19 @@ case "${1:-}" in
         # Simulate agent by writing expected files based on task path in prompt
         if [[ -n "${clone}" && -d "${clone}" ]]; then
           case "${text}" in
+            /new|/clear)
+              echo "${target} ${text}" >>"${STATE_DIR}/sessions.log"
+              ;;
+            *rule-*.md*)
+              kr="$(printf '%s' "${text}" | sed -n 's/.*rule-\([a-z]*-[0-9]\+\)\.md.*/\1/p')"
+              mkdir -p "${clone}/.herd/rulings"
+              design="$(ls "${clone}"/docs/design/*.md | head -1)"
+              echo "Ruling ${kr}: perf events stay on x86." >>"${design}"
+              git -C "${clone}" add -A docs/design 2>/dev/null || true
+              git -C "${clone}" commit -m "docs(design): ruling ${kr}" 2>/dev/null || true
+              printf 'Point: stuck\nCHANGE: design updated\nRULINGS: DONE\n' >"${clone}/.herd/rulings/${kr}.md"
+              echo "ruled ${kr}" >>"${STATE_DIR}/rulings.log"
+              ;;
             *design.md*)
               slug="$(basename "$(dirname "$(dirname "${clone}")")" 2>/dev/null || true)"
               # slug from feat branch or from docs path in task
@@ -139,6 +152,9 @@ case "${1:-}" in
                 echo "changes: round ${round}"
                 echo "test: true"
                 echo "result: ok"
+                if [[ "${scenario}" == "design-question" ]]; then
+                  echo "DESIGN-QUESTION: 2.4: PERF_EVENTS is forced on x86. Proposal: block perf_event_open"
+                fi
                 if [[ "${text}" == *fix-* && "${scenario}" != "forget-comments" ]]; then
                   echo "COMMENTS: FULFILLED"
                 fi
@@ -157,6 +173,20 @@ case "${1:-}" in
                     printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nfinding: broken\n' >"${clone}/.herd/reviews/round-${round}.md"
                   else
                     printf 'VERDICT: PASS\nCERTAINTY: 100\nok\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  fi
+                  ;;
+                design-question)
+                  if grep -q 'rulings/build-1.md' "${clone}/.herd/tasks/verify-${round}.md"; then
+                    printf 'VERDICT: PASS\nCERTAINTY: 100\nok per ruling\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  else
+                    printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nno ruling\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  fi
+                  ;;
+                stuck|stuck-forever)
+                  if [[ "${scenario}" == "stuck" ]] && ls "${clone}"/.herd/rulings/review-*.md >/dev/null 2>&1; then
+                    printf 'VERDICT: PASS\nCERTAINTY: 100\nok per ruling\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  else
+                    printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nProved by: tests/adversarial/t.py::T::test_never\n' >"${clone}/.herd/reviews/round-${round}.md"
                   fi
                   ;;
                 never-pass)

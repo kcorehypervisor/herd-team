@@ -428,30 +428,33 @@ resolve_pr_url() {
 ' "${url}"
 }
 
-# Post every verifier review not yet on the PR, oldest first, so a person
-# can follow the loop there. A commented-<round> marker stops repeats across
-# resumes. Best effort: a missing PR or a gh failure is logged, never fatal.
-post_review_comments() {
-  local clone="$1" project_root="$2" slug="$3" upto="$4"
-  [[ "${OPEN_PR}" == "1" ]] || return 0
-  local url
+# Post a file to the PR once (a run-state marker stops repeats across
+# resumes). Best effort: a missing PR or a gh failure is logged, never fatal.
+post_pr_note() {
+  local clone="$1" project_root="$2" slug="$3" file="$4" title="$5" marker="$6"
+  [[ "${OPEN_PR}" == "1" && -f "${file}" ]] || return 0
+  [[ -z "$(read_meta "${project_root}" "${slug}" "${marker}")" ]] || return 0
+  local url body
   url="$(resolve_pr_url "${clone}" "${project_root}" "${slug}")"
   if [[ -z "${url}" ]]; then
-    append_log "${project_root}" "${slug}" "no PR for feat/${slug} yet; review comments wait"
+    append_log "${project_root}" "${slug}" "no PR for feat/${slug} yet; ${title} waits"
     return 0
   fi
-  local r review body
+  body="$(printf '### %s\n\n%s\n' "${title}" "$(cat "${file}")")"
+  if (cd "${clone}" && gh pr comment "${url}" --body "${body}" >/dev/null 2>&1); then
+    write_meta "${project_root}" "${slug}" "${marker}" "${url}"
+    append_log "${project_root}" "${slug}" "${title} posted to ${url}"
+  else
+    append_log "${project_root}" "${slug}" "posting ${title} to ${url} failed"
+  fi
+}
+
+# Post every verifier review not yet on the PR, oldest first.
+post_review_comments() {
+  local clone="$1" project_root="$2" slug="$3" upto="$4" r
   for (( r = 1; r <= upto; r++ )); do
-    review="${clone}/.herd/reviews/round-${r}.md"
-    [[ -f "${review}" ]] || continue
-    [[ -z "$(read_meta "${project_root}" "${slug}" "commented-${r}")" ]] || continue
-    body="$(printf '### herd-team round %s review\n\n%s\n' "${r}" "$(cat "${review}")")"
-    if (cd "${clone}" && gh pr comment "${url}" --body "${body}" >/dev/null 2>&1); then
-      write_meta "${project_root}" "${slug}" "commented-${r}" "${url}"
-      append_log "${project_root}" "${slug}" "round ${r}: review posted to ${url}"
-    else
-      append_log "${project_root}" "${slug}" "round ${r}: posting review to ${url} failed"
-    fi
+    post_pr_note "${clone}" "${project_root}" "${slug}" "${clone}/.herd/reviews/round-${r}.md" \
+      "herd-team round ${r} review" "commented-${r}"
   done
 }
 
@@ -463,6 +466,7 @@ render_fix_task() {
     DESIGN "${design_path}" \
     ROUND "${round}" \
     REVIEW ".herd/reviews/round-$((round - 1)).md" \
+    RULINGS "$(rulings_for_round "${clone}" "${round}")" \
     BASE "${BASE_BRANCH}" \
     ADV_DIR "${ADV_TEST_DIR}" \
     TEST_CMD "${TEST_CMD:-true}" \
@@ -509,6 +513,7 @@ feature_rounds() {
         prompt_role "${project_root}" "${slug}" programmer ".herd/tasks/build-${round}.md"
       else
         set_status "${project_root}" "${slug}" "fixing:round-${round}"
+        fresh_session "${project_root}" "${slug}" programmer
         prompt_role "${project_root}" "${slug}" programmer ".herd/tasks/fix-${round}.md"
       fi
       append_log "${project_root}" "${slug}" "round ${round}: programmer prompted"
@@ -534,6 +539,12 @@ feature_rounds() {
     fi
 
     if [[ "${stage}" == "verify" ]]; then
+      local questions
+      questions="$(design_questions "${clone}/.herd/build-${round}.md")"
+      if [[ -n "${questions}" ]]; then
+        consult_designer "${project_root}" "${clone}" "${slug}" "${feature}" "${design_path}" "${workspace_rules}" \
+          build "${round}" "design questions in the build report" "${questions}"
+      fi
       if [[ -z "${pr_url}" ]]; then
         pr_url="$(open_or_update_pr "${clone}" "${project_root}" "${slug}" "${feature}" || true)"
       else
@@ -542,6 +553,9 @@ feature_rounds() {
       fi
       post_review_comments "${clone}" "${project_root}" "${slug}" $((round - 1))
       pr_url="$(get_pr_url "${project_root}" "${slug}")"
+      local prev_review="none"
+      (( round > 1 )) && prev_review=".herd/reviews/round-$((round - 1)).md"
+      (( round > 1 )) && fresh_session "${project_root}" "${slug}" verifier
       render_template "${HERD_TEAM_PROMPTS}/verifier.md" "${clone}/.herd/tasks/verify-${round}.md" \
         FEATURE "${feature}" \
         SLUG "${slug}" \
@@ -551,6 +565,9 @@ feature_rounds() {
         ADV_DIR "${ADV_TEST_DIR}" \
         TEST_CMD "${TEST_CMD:-true}" \
         PR_URL "${pr_url:-https://example.invalid/pr-pending}" \
+        BUILD ".herd/build-${round}.md" \
+        PREV_REVIEW "${prev_review}" \
+        RULINGS "$(rulings_for_round "${clone}" "${round}")" \
         WORKSPACE_AGENTS "${workspace_rules}"
       prompt_role "${project_root}" "${slug}" verifier ".herd/tasks/verify-${round}.md"
       append_log "${project_root}" "${slug}" "round ${round}: verifier prompted"
@@ -609,6 +626,7 @@ feature_rounds() {
       fi
       return 1
     fi
+    handle_stuck_tests "${project_root}" "${clone}" "${slug}" "${feature}" "${design_path}" "${workspace_rules}" "${round}"
     round=$((round + 1))
     render_fix_task "${clone}" "${feature}" "${slug}" "${design_path}" "${round}" \
       "$(tail -n +3 "${review}")" "${workspace_rules}"

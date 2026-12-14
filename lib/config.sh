@@ -49,6 +49,13 @@ herd_team_set_defaults() {
   IDLE_NUDGE="${IDLE_NUDGE:-300}"
   IDLE_NUDGE_MAX="${IDLE_NUDGE_MAX:-3}"
   IDLE_POLL="${IDLE_POLL:-10}"
+  # A test failing in this many consecutive reviews goes to the designer;
+  # still failing STUCK_ROUNDS-1 rounds after the ruling, the run stops
+  # as failed:stuck. 0 turns this off.
+  STUCK_ROUNDS="${STUCK_ROUNDS:-2}"
+  # Send /new (opencode, codex) or /clear (claude) to the programmer and
+  # verifier before each new round.
+  FRESH_SESSION_PER_ROUND="${FRESH_SESSION_PER_ROUND:-1}"
 }
 
 load_conf_file() {
@@ -71,6 +78,7 @@ load_config() {
   local env_merge_poll="${MERGE_POLL_INTERVAL-}"
   local env_design_approval="${DESIGN_APPROVAL-}"
   local env_test_cmd="${TEST_CMD-}"
+  local env_stuck_rounds="${STUCK_ROUNDS-}" env_fresh="${FRESH_SESSION_PER_ROUND-}"
   local env_idle_nudge="${IDLE_NUDGE-}" env_idle_nudge_max="${IDLE_NUDGE_MAX-}" env_idle_poll="${IDLE_POLL-}"
 
   herd_team_set_defaults
@@ -90,6 +98,8 @@ load_config() {
   [[ -n "${env_idle_nudge}" ]] && IDLE_NUDGE="${env_idle_nudge}"
   [[ -n "${env_idle_nudge_max}" ]] && IDLE_NUDGE_MAX="${env_idle_nudge_max}"
   [[ -n "${env_idle_poll}" ]] && IDLE_POLL="${env_idle_poll}"
+  [[ -n "${env_stuck_rounds}" ]] && STUCK_ROUNDS="${env_stuck_rounds}"
+  [[ -n "${env_fresh}" ]] && FRESH_SESSION_PER_ROUND="${env_fresh}"
 
   if [[ "${PROGRAMMER_KIND}" == "${VERIFIER_KIND}" && "${PROGRAMMER_MODEL}" == "${VERIFIER_MODEL}" && "${PROGRAMMER_ARGS}" == "${VERIFIER_ARGS}" ]]; then
     die "programmer and verifier must differ (kind/model/args)"
