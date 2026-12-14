@@ -103,9 +103,11 @@ The examples use `/home/user/dev`. Set `WORKSPACE_ROOT` in `team.conf` for anoth
 3. Each feature gets a `/mnt/data/tmp/herd-team/<timestamp>/<slug>` clone from current main. Pass `--branch health` when the description is a long sentence.
 4. Three herdr panes: designer → programmer → adversarial verifier.
 5. Progress is files under `.herd/`, never parsed from `agent read`.
-6. On `VERDICT: PASS` + `CERTAINTY: 100`, the script approves and merges the PR.
-7. `VERDICT: PASS` with `CERTAINTY: HUMAN` sets status `blocked:human-review`, and the verifier pane shows the PR URL.
-8. `VERDICT: FAIL` goes straight back to the programmer as `.herd/tasks/<timestamp>-fix-<round+1>.md`, then another review. The loop runs until the verifier passes. `MAX_ROUNDS=0` (the default) means no cap. Each review is also posted as a PR comment. Human change requests on the PR go back the same way.
+6. On `VERDICT: PASS` + `CERTAINTY: 100`, the script merges the PR (approval is best effort: GitHub refuses approval of your own PR). If GitHub refuses the merge, the PR is flagged for review.
+7. `VERDICT: PASS` with `CERTAINTY: HUMAN` flags the PR for review: status `blocked:human-review`, and a PR comment says why. ht keeps polling until the PR is merged, or a new change request comes in, which goes to the programmer as the next round.
+8. `VERDICT: FAIL` (whatever its CERTAINTY line) goes straight back to the programmer as `.herd/tasks/<timestamp>-fix-<round+1>.md`, then another review. `MAX_ROUNDS=0` (the default) means no cap; at a cap the PR is flagged for review instead. Each review is also posted as a PR comment.
+
+A run ends only when its PR is merged (or it passed with no PR), or when you run `ht stop <slug>`. Nothing else stops the loop: see [Unattended recovery](#unattended-recovery).
 9. Dependent features wait until the dependency is on `main`, rebase, and continue.
 
 ## Agent architecture
@@ -207,7 +209,7 @@ Task files ht writes for the agents are `.herd/tasks/<timestamp>-<name>.md`, wit
 
 ## Status values
 
-`running`, `fixing:round-<n>`, `ruling:<build|review>-<n>`, `blocked:<agent>`, `blocked:<agent>:idle` (nudged `IDLE_NUDGE_MAX` times and still idle), `blocked:design-approval`, `blocked:needs-merge:<dep>`, `blocked:human-review`, `passed`, `pr-open`, `merged`, `failed:<reason>`
+`running`, `fixing:round-<n>`, `ruling:<build|review>-<n>`, `blocked:<agent>`, `blocked:<agent>:idle` (nudged `IDLE_NUDGE_MAX` times and still idle), `blocked:design-approval`, `blocked:needs-merge:<dep>`, `blocked:human-review`, `passed`, `pr-open`, `merged`, `stopped` (by `ht stop`), `failed:<reason>` (only a start that cannot begin, such as a rebase conflict in an old clone, or an explicit `BLOCK_WAIT` timeout)
 
 ## Config
 
@@ -230,6 +232,7 @@ ht feature "<desc>" [--branch name]
 ht resume <slug> [--detach]
 ht resume --all
 ht watchdog install|uninstall|status
+ht stop <slug>
 ht coordinate "<goal>"
 ht status
 ht clean <slug>
@@ -252,7 +255,7 @@ All mutating commands support `--dry-run`. Overwrites require `--force`.
 
 `--detach` runs the driver in its own session and logs to `.herd/runs/<slug>/log/driver.log`, so closing the terminal does not stop the loop.
 
-If all three agents are gone (herdr restarted, host rebooted), resume starts them again in a new herdr workspace; the work is in the clone's handoff files. If only some are gone the run becomes `failed:agents-gone`.
+If all three agents are gone (herdr restarted, host rebooted), resume starts them again in a new herdr workspace; the work is in the clone's handoff files. A single missing agent is started again in its own pane, or in a new herdr workspace when the pane is gone.
 
 ### The designer stays in the loop
 
@@ -271,10 +274,12 @@ Fix tasks ask the programmer to commit after each finding and to start the build
 
 Nothing in the loop waits for a person except `blocked:human-review`:
 
-- **One driver per run.** The driver writes `.herd/runs/<slug>/driver-pid`; a second `ht feature` or `ht resume` for the same run refuses while that process lives. `ht status` shows the driver PID, or `DEAD` for an unfinished run nobody drives.
+- **A supervisor keeps the driver running.** A background run is a supervisor (`ht drive <slug>`, recorded in `supervisor-pid`) that starts `ht resume <slug>` again whenever it exits early (an error, herdr down, a killed pane), waiting `SUPERVISE_BACKOFF` seconds, doubling up to `SUPERVISE_BACKOFF_MAX`. A foreground `ht feature` or `ht resume` that exits early (an error, Ctrl-C, a closed terminal) hands its run to a supervisor. `ht stop <slug>` is the only way to end an unfinished run; `ht resume <slug> --detach` starts it again.
+- **Nothing in the loop is fatal.** A merge GitHub refuses flags the PR for review. Programmer edits to `tests/adversarial` are reverted with a commit and a PR note. Tests stuck after a designer ruling go back to the designer with a PR note.
+- **One driver per run.** The driver writes `.herd/runs/<slug>/driver-pid`; a second `ht feature` or `ht resume` for the same run refuses while that process lives. `ht status` shows the supervisor or driver PID, or `DEAD` for an unfinished run nobody drives.
 - **Idle agents are nudged.** While ht waits for a handoff file it checks the agent every `IDLE_POLL` seconds. An agent idle for `IDLE_NUDGE` seconds (default 300) without writing the file gets its task again, at most `IDLE_NUDGE_MAX` times (default 3); after that the status is `blocked:<agent>:idle` and ht keeps waiting.
 - **Settings stay with the run.** A `TEST_CMD` given in the environment is saved in `.herd/runs/<slug>/test-cmd` and reused by every resume.
-- **Dead drivers are restarted.** Every run is listed in `~/.local/state/herd-team/runs`. `ht resume --all` restarts each unfinished run (`failed:*`, `passed` and `merged` are finished) whose driver is dead. `ht watchdog install` adds a systemd user timer that runs it at boot and every 5 minutes (`WATCHDOG_INTERVAL`).
+- **Dead drivers are restarted.** Every run is listed in `~/.local/state/herd-team/runs`. `ht resume --all` restarts each unfinished run (`merged`, `passed`, `stopped` and `failed:*` are finished) with no live supervisor or driver; it covers a `kill -9` or a reboot. `ht watchdog install` adds a systemd user timer that runs it at boot and every 5 minutes (`WATCHDOG_INTERVAL`).
 
 ## Tests
 

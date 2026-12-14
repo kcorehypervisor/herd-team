@@ -206,35 +206,122 @@ open_or_update_pr() {
   printf '%s\n' "${url}"
 }
 
+# PASS with CERTAINTY: 100 merges the PR. Returns 0 when merged (or passed
+# with no PR), 1 when a person must review. Nothing here stops the loop:
+# approval is best effort (GitHub refuses approval of your own PR), and a
+# merge GitHub refuses flags the PR for review instead.
 maybe_merge_pr() {
   local project_root="$1"
   local slug="$2"
   local review="$3"
-  local verdict certainty
+  local verdict certainty url err
   verdict="$(read_verdict "${review}")"
   certainty="$(read_certainty "${review}")"
-  local url
   url="$(get_pr_url "${project_root}" "${slug}")"
-
-  if [[ "${verdict}" == "VERDICT: PASS" && "${certainty}" == "CERTAINTY: 100" ]]; then
-    if [[ -n "${url}" ]]; then
-      gh pr review "${url}" --approve --body "$(cat "${review}")" \
-        || { set_status "${project_root}" "${slug}" "failed:merge"; die "pr review failed for ${slug}"; }
-      gh pr merge "${url}" --merge \
-        || { set_status "${project_root}" "${slug}" "failed:merge"; die "pr merge failed for ${slug}"; }
-      set_status "${project_root}" "${slug}" "merged"
-    else
-      set_status "${project_root}" "${slug}" "passed"
+  [[ "${verdict}" == "VERDICT: PASS" && "${certainty}" == "CERTAINTY: 100" ]] || return 1
+  if [[ -z "${url}" ]]; then
+    if [[ "${OPEN_PR}" == "1" ]]; then
+      return 1
     fi
+    set_status "${project_root}" "${slug}" "passed"
     return 0
   fi
-  if [[ "${certainty}" == "CERTAINTY: 100" ]]; then
-    set_status "${project_root}" "${slug}" "failed:certainty"
-    die "CERTAINTY: 100 is only valid with VERDICT: PASS"
+  if ! err="$(gh pr review "${url}" --approve --body "$(cat "${review}")" 2>&1)"; then
+    append_log "${project_root}" "${slug}" "approval skipped: ${err//$'\n'/ }"
   fi
-
-  set_status "${project_root}" "${slug}" "blocked:human-review"
+  if err="$(gh pr merge "${url}" --merge 2>&1)"; then
+    set_status "${project_root}" "${slug}" "merged"
+    return 0
+  fi
+  append_log "${project_root}" "${slug}" "merge refused: ${err//$'\n'/ }"
+  FLAG_REASON="The verifier passed with CERTAINTY: 100, but GitHub refused the merge: ${err//$'\n'/ }"
   return 1
+}
+
+# Flag the PR for a person, once per round, and say why.
+flag_for_review() {
+  local clone="$1" project_root="$2" slug="$3" round="$4" reason="$5" note
+  set_status "${project_root}" "${slug}" "blocked:human-review"
+  note="$(run_dir "${project_root}" "${slug}")/flag-${round}.md"
+  printf '%s\n\nThe loop keeps running: merge the PR, or request changes and the programmer gets them as the next round.\n' \
+    "${reason}" >"${note}"
+  append_log "${project_root}" "${slug}" "round ${round}: flagged for human review: ${reason}"
+  post_pr_note "${clone}" "${project_root}" "${slug}" "${note}" \
+    "herd-team: ready for human review (round ${round})" "commented-flag-${round}"
+}
+
+# Wait while the PR is flagged for review. Returns 0 when merged; returns 1
+# after writing the next fix task when a person requested changes. Old
+# change requests stay on the PR, so only new ones count.
+await_human_review() {
+  local clone="$1" project_root="$2" slug="$3" feature="$4" design_path="$5" workspace_rules="$6" round="$7"
+  local url state count seen comments
+  while true; do
+    url="$(resolve_pr_url "${clone}" "${project_root}" "${slug}")"
+    if [[ -z "${url}" && "${OPEN_PR}" == "1" ]]; then
+      open_or_update_pr "${clone}" "${project_root}" "${slug}" "${feature}" >/dev/null || true
+      url="$(get_pr_url "${project_root}" "${slug}")"
+    fi
+    if [[ -n "${url}" ]]; then
+      state="$(gh pr view "${url}" --json state --jq .state 2>/dev/null || true)"
+      if [[ "${state}" == "MERGED" ]]; then
+        set_status "${project_root}" "${slug}" "merged"
+        return 0
+      fi
+      count="$(gh pr view "${url}" --json reviews --jq '[.reviews[] | select(.state == "CHANGES_REQUESTED")] | length' 2>/dev/null || echo 0)"
+      seen="$(read_meta "${project_root}" "${slug}" "seen-change-requests")"
+      if [[ "${count}" =~ ^[0-9]+$ ]] && (( count > ${seen:-0} )); then
+        write_meta "${project_root}" "${slug}" "seen-change-requests" "${count}"
+        comments="$(gh api "repos/{owner}/{repo}/pulls/$(gh pr view "${url}" --json number --jq .number)/comments" --jq '.[].body' 2>/dev/null || true)"
+        render_fix_task "${clone}" "${feature}" "${slug}" "${design_path}" "$((round + 1))" \
+          "${comments}"$'\n'"Human requested changes on ${url}" "${workspace_rules}"
+        append_log "${project_root}" "${slug}" "round ${round}: changes requested on ${url}"
+        return 1
+      fi
+    fi
+    sleep "${HUMAN_REVIEW_POLL_INTERVAL}"
+  done
+}
+
+# The programmer must not edit the verifier's tests. Put them back as they
+# were before the round, commit that, and carry on: the verifier runs on
+# the real tests.
+revert_adversarial_changes() {
+  local clone="$1" pre="$2" adv="${ADV_TEST_DIR}"
+  git -C "${clone}" rm -r -q --cached --ignore-unmatch -- "${adv}" >/dev/null
+  rm -rf "${clone:?}/${adv}"
+  if [[ -n "$(git -C "${clone}" ls-tree "${pre}" -- "${adv}")" ]]; then
+    git -C "${clone}" checkout "${pre}" -- "${adv}"
+  fi
+  git -C "${clone}" add -A -- "${adv}" 2>/dev/null || true
+  git -C "${clone}" commit -q -m "revert programmer edits to ${adv} (herd-team: the verifier owns these tests)" -- "${adv}" \
+    >/dev/null 2>&1 || true
+}
+
+# Start one role's agent again after it disappeared: first in its own pane
+# (back at the shell when the agent exited), else in a new herdr workspace
+# on the clone. The role's opencode config is reused when it has one.
+restart_role_agent() {
+  local project_root="$1" clone="$2" slug="$3" role="$4" label="$5"
+  local name pane cfg created root split
+  name="$(read_meta "${project_root}" "${slug}" "agent-${role}")"
+  pane="$(read_meta "${project_root}" "${slug}" "pane-${role}")"
+  if [[ -n "${pane}" ]] && herdr_agent_start_role "${role}" "${name}" "${pane}" 2>/dev/null; then
+    append_log "${project_root}" "${slug}" "${role} agent ${name} restarted in pane ${pane}"
+    return 0
+  fi
+  created="$(herdr_workspace_create "${clone}" "${label}-${role}")"
+  root="$(printf '%s\n' "${created}" | extract_root_pane)"
+  cfg="${clone}/.herd/opencode/${role}.json"
+  if [[ "$(role_kind "${role}")" == "opencode" && -f "${cfg}" ]]; then
+    split="$(herdr_pane_split "${root}" right "${clone}" "OPENCODE_CONFIG=${cfg}")"
+    pane="$(printf '%s\n' "${split}" | extract_split_pane)"
+  else
+    pane="${root}"
+  fi
+  herdr_agent_start_role "${role}" "${name}" "${pane}"
+  write_meta "${project_root}" "${slug}" "pane-${role}" "${pane}"
+  append_log "${project_root}" "${slug}" "${role} agent ${name} restarted in a new workspace (pane ${pane})"
 }
 
 start_feature_agents() {
@@ -594,8 +681,14 @@ feature_rounds() {
       pre="$(read_meta "${project_root}" "${slug}" "pre-${round}")"
       [[ -n "${pre}" ]] || pre="$(git -C "${clone}" rev-parse HEAD)"
       if ! check_adversarial_untouched "${clone}" "${pre}"; then
-        set_status "${project_root}" "${slug}" "failed:adversarial-tamper"
-        die "programmer modified ${ADV_TEST_DIR}"
+        revert_adversarial_changes "${clone}" "${pre}"
+        append_log "${project_root}" "${slug}" "round ${round}: programmer edited ${ADV_TEST_DIR}; reverted"
+        local tamper_note
+        tamper_note="$(run_dir "${project_root}" "${slug}")/tamper-${round}.md"
+        printf 'The programmer edited %s in round %s. ht reverted those edits; the verifier runs on its own tests.\n' \
+          "${ADV_TEST_DIR}" "${round}" >"${tamper_note}"
+        post_pr_note "${clone}" "${project_root}" "${slug}" "${tamper_note}" \
+          "herd-team: adversarial tests restored (round ${round})" "commented-tamper-${round}"
       fi
       append_log "${project_root}" "${slug}" "round ${round}: build report written"
       stage="verify"
@@ -653,42 +746,31 @@ feature_rounds() {
 
     if [[ "${verdict}" == "VERDICT: PASS" ]]; then
       open_or_update_pr "${clone}" "${project_root}" "${slug}" "${feature}" "${review}" >/dev/null || true
+      FLAG_REASON="The verifier passed with ${certainty#CERTAINTY: } certainty and asks for a person."
       if maybe_merge_pr "${project_root}" "${slug}" "${review}"; then
         return 0
       fi
-      set_status "${project_root}" "${slug}" "blocked:human-review"
-      # Wait for human merge or changes requested
-      while true; do
-        sleep "${HUMAN_REVIEW_POLL_INTERVAL}"
-        local url state review_decision
-        url="$(get_pr_url "${project_root}" "${slug}")"
-        state="$(gh pr view "${url}" --json state --jq .state 2>/dev/null || true)"
-        if [[ "${state}" == "MERGED" ]]; then
-          set_status "${project_root}" "${slug}" "merged"
-          return 0
-        fi
-        review_decision="$(gh pr view "${url}" --json reviews --jq '[.reviews[].state] | if index("CHANGES_REQUESTED") then "CHANGES_REQUESTED" else "OK" end' 2>/dev/null || true)"
-        if [[ "${review_decision}" == "CHANGES_REQUESTED" ]]; then
-          round=$((round + 1))
-          local comments
-          comments="$(gh api "repos/{owner}/{repo}/pulls/$(gh pr view "${url}" --json number --jq .number)/comments" --jq '.[].body' 2>/dev/null || true)"
-          render_fix_task "${clone}" "${feature}" "${slug}" "${design_path}" "${round}" \
-            "${comments}"$'\n'"Human requested changes on ${url}" "${workspace_rules}"
-          break
-        fi
-      done
+      flag_for_review "${clone}" "${project_root}" "${slug}" "${round}" "${FLAG_REASON}"
+      if await_human_review "${clone}" "${project_root}" "${slug}" "${feature}" "${design_path}" "${workspace_rules}" "${round}"; then
+        return 0
+      fi
+      round=$((round + 1))
       stage="prompt"
       continue
     fi
 
-    # Verifier FAIL: the review goes straight back to the programmer.
-    # Human change requests above ignore this cap. MAX_ROUNDS=0 means no cap.
+    # Verifier FAIL (whatever its CERTAINTY line says): the review goes
+    # straight back to the programmer. MAX_ROUNDS=0 (default) means no cap;
+    # at a cap the PR is flagged for a person and the loop waits for them.
     if [[ "${MAX_ROUNDS}" != "0" ]] && (( round >= MAX_ROUNDS )); then
-      set_status "${project_root}" "${slug}" "failed:max-rounds"
-      if [[ -n "${pr_url}" ]]; then
-        append_log "${project_root}" "${slug}" "PR: ${pr_url}"
+      flag_for_review "${clone}" "${project_root}" "${slug}" "${round}" \
+        "The verifier still fails after MAX_ROUNDS=${MAX_ROUNDS} rounds. Latest review: .herd/reviews/round-${round}.md"
+      if await_human_review "${clone}" "${project_root}" "${slug}" "${feature}" "${design_path}" "${workspace_rules}" "${round}"; then
+        return 0
       fi
-      return 1
+      round=$((round + 1))
+      stage="prompt"
+      continue
     fi
     handle_stuck_tests "${project_root}" "${clone}" "${slug}" "${feature}" "${design_path}" "${workspace_rules}" "${round}"
     round=$((round + 1))
@@ -757,9 +839,15 @@ cmd_resume() {
   load_config "${project_root}"
   require_cmd git jq herdr
 
+  if [[ "${HERD_SUPERVISED:-0}" != "1" ]] && supervisor_alive "${project_root}" "${slug}"; then
+    info "${slug} is already running under supervisor pid $(read_meta "${project_root}" "${slug}" "supervisor-pid")"
+    return 0
+  fi
   if driver_alive "${project_root}" "${slug}"; then
     die "${slug} already has a live driver (pid $(read_meta "${project_root}" "${slug}" "driver-pid"))"
   fi
+  # A stopped run starts again only when a person asks for it.
+  [[ "$(get_status "${project_root}" "${slug}")" != "stopped" ]] || set_status "${project_root}" "${slug}" "running"
   if (( detach == 1 )); then
     [[ -z "${env_test_cmd}" ]] || write_meta "${project_root}" "${slug}" "test-cmd" "${env_test_cmd}"
     start_detached_driver "${project_root}" "${slug}"
@@ -789,24 +877,26 @@ cmd_resume() {
   # Agents that are all gone (herdr restarted, machine rebooted) are started
   # again in a new herdr workspace; their work is in the clone's handoff
   # files. Some gone and some live is a mess a person should look at.
+  # (herdr down: die, and the supervisor tries again later.)
   herdr agent list >/dev/null 2>&1 || die "herdr is not reachable"
-  local role name gone=0
+  local role name gone=() label="${slug}" workspace_agents=""
+  if [[ -n "${workspace_root}" && -f "${workspace_root}/.herd-workspace.json" ]]; then
+    label="$(jq -r '.name' "${workspace_root}/.herd-workspace.json")/${slug}"
+  fi
+  [[ "${workspace_rules}" == "none" ]] || workspace_agents="${workspace_rules}"
   for role in designer programmer verifier; do
     name="$(read_meta "${project_root}" "${slug}" "agent-${role}")"
-    [[ -n "${name}" ]] || die "no ${role} agent recorded for ${slug}"
-    [[ "$(herdr_agent_status_of "${name}")" != "unknown" ]] || gone=$((gone + 1))
-  done
-  if (( gone == 3 )); then
-    local label="${slug}" workspace_agents=""
-    if [[ -n "${workspace_root}" && -f "${workspace_root}/.herd-workspace.json" ]]; then
-      label="$(jq -r '.name' "${workspace_root}/.herd-workspace.json")/${slug}"
+    if [[ -z "${name}" || "$(herdr_agent_status_of "${name}")" == "unknown" ]]; then
+      gone+=("${role}")
     fi
-    [[ "${workspace_rules}" == "none" ]] || workspace_agents="${workspace_rules}"
+  done
+  if (( ${#gone[@]} == 3 )); then
     append_log "${project_root}" "${slug}" "all agents gone; starting them again"
     start_feature_agents "${clone}" "${slug}" "${label}" "${workspace_agents}"
-  elif (( gone > 0 )); then
-    set_status "${project_root}" "${slug}" "failed:agents-gone"
-    die "${gone} of 3 agents for ${slug} are gone; close the rest and run ht resume ${slug} again"
+  else
+    for role in "${gone[@]}"; do
+      restart_role_agent "${project_root}" "${clone}" "${slug}" "${role}" "${label}"
+    done
   fi
   local design_path="docs/design/${slug}.md"
   local point round stage
@@ -916,7 +1006,9 @@ cmd_status() {
       [[ -d "${dir}" ]] || continue
       slug="$(basename "${dir}")"
       status="$(get_status "${project_root}" "${slug}")"
-      if driver_alive "${project_root}" "${slug}"; then
+      if supervisor_alive "${project_root}" "${slug}"; then
+        driver="supervised (pid $(read_meta "${project_root}" "${slug}" "supervisor-pid"))"
+      elif driver_alive "${project_root}" "${slug}"; then
         driver="pid $(read_meta "${project_root}" "${slug}" "driver-pid")"
       elif run_is_terminal "${status}"; then
         driver="-"

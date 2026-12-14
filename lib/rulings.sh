@@ -98,42 +98,48 @@ consult_designer() {
     "herd-team designer ruling (${kind}, round ${round})" "commented-ruling-${kind}-${round}"
 }
 
-# After a FAIL review: send tests stuck for STUCK_ROUNDS reviews to the
-# designer once. A test still stuck STUCK_ROUNDS rounds after a ruling that
-# covered it
-# needs a person: those tests go to the run's stuck-tests file, and the
-# run fails as failed:stuck.
+# After a FAIL review: send stuck tests to the designer. A test still
+# stuck STUCK_ROUNDS rounds after a ruling that covered it goes back to the
+# designer again, and the PR gets a note asking a person to look. The loop
+# never stops here.
 handle_stuck_tests() {
   local project_root="$1" clone="$2" slug="$3" feature="$4" design_path="$5" workspace_rules="$6" round="$7"
   local stuck
   stuck="$(stuck_tests "${clone}" "${round}")"
   [[ -n "${stuck}" ]] || return 0
-  local ruled_file t ruled_at fresh="" hopeless=""
+  local ruled_file t ruled_at due="" again=""
   ruled_file="$(run_dir "${project_root}" "${slug}")/ruled-tests"
   while IFS= read -r t; do
     ruled_at=""
     [[ -f "${ruled_file}" ]] && ruled_at="$(awk -v t="${t}" '$2 == t { print $1 }' "${ruled_file}" | tail -1)"
     if [[ -z "${ruled_at}" ]]; then
-      fresh="${fresh}${t}"$'\n'
+      due="${due}${t}"$'\n'
     elif (( round - ruled_at >= STUCK_ROUNDS )); then
-      hopeless="${hopeless}${t}"$'\n'
+      due="${due}${t}"$'\n'
+      again="${again}${t}"$'\n'
     fi
   done <<<"${stuck}"
-  if [[ -n "${hopeless}" ]]; then
-    printf '%s' "${hopeless}" >"$(run_dir "${project_root}" "${slug}")/stuck-tests"
-    set_status "${project_root}" "${slug}" "failed:stuck"
-    append_log "${project_root}" "${slug}" "round ${round}: still failing after a designer ruling: $(printf '%s' "${hopeless}" | tr '\n' ' ')"
-    die "${slug}: tests still fail after the designer ruled; a person must decide: $(printf '%s' "${hopeless}" | tr '\n' ' ')"
-  fi
-  [[ -n "${fresh}" ]] || return 0
-  local list="" q
+  [[ -n "${due}" ]] || return 0
+  local list="" q reason="tests stuck for ${STUCK_ROUNDS} reviews"
   while IFS= read -r t; do
     [[ -n "${t}" ]] || continue
     list="${list}- ${t}"$'\n'
-  done <<<"${fresh}"
-  q="These adversarial tests failed in each of the last ${STUCK_ROUNDS} reviews. Decide whether the design asks for something wrong or impossible (CHANGE), or is right and the programmer must meet it (KEEP, with how):"$'\n\n'"${list}"
+  done <<<"${due}"
+  q="These adversarial tests failed in each of the last ${STUCK_ROUNDS} reviews with nothing fixed in between. Decide whether the design asks for something wrong or impossible (CHANGE), or is right and the programmer must meet it (KEEP, with how):"$'\n\n'"${list}"
+  if [[ -n "${again}" ]]; then
+    reason="tests still stuck after an earlier ruling"
+    q="${q}"$'\n'"Some of these were ruled on before and still fail. Look at the earlier rulings in .herd/rulings/ and give the programmer a different, concrete way forward, or change the design."
+    printf '%s' "${again}" >"$(run_dir "${project_root}" "${slug}")/stuck-tests"
+    local note
+    note="$(run_dir "${project_root}" "${slug}")/stuck-${round}.md"
+    printf 'These adversarial tests still fail %s rounds after a designer ruling:\n\n%s\nThe designer is ruling again and the loop continues. A look from a person may help.\n' \
+      "${STUCK_ROUNDS}" "$(printf '%s' "${again}" | sed 's/^/- /')" >"${note}"
+    post_pr_note "${clone}" "${project_root}" "${slug}" "${note}" \
+      "herd-team: tests stuck after a ruling (round ${round})" "commented-stuck-${round}"
+    append_log "${project_root}" "${slug}" "round ${round}: still stuck after a ruling: $(printf '%s' "${again}" | tr '\n' ' ')"
+  fi
   consult_designer "${project_root}" "${clone}" "${slug}" "${feature}" "${design_path}" "${workspace_rules}" \
-    review "${round}" "tests stuck for ${STUCK_ROUNDS} reviews" "${q}"
+    review "${round}" "${reason}" "${q}"
   # A test counts as ruled only when the designer saw it: named in the
   # ruling task ht wrote, or in the ruling itself (one written earlier,
   # for other points, does not cover it).
@@ -147,7 +153,7 @@ handle_stuck_tests() {
     else
       append_log "${project_root}" "${slug}" "round ${round}: ${t} is stuck but ${ruling##*/} does not cover it"
     fi
-  done <<<"${fresh}"
+  done <<<"${due}"
   return 0
 }
 

@@ -165,8 +165,15 @@ case "${1:-}" in
               round="$(printf '%s' "${text}" | sed -n 's/.*verify-\([0-9]\+\).*/\1/p')"
               [[ -n "${round}" ]] || round=1
               vtask="$(ls "${clone}"/.herd/tasks/*verify-"${round}".md 2>/dev/null | tail -1)"
+              if [[ -n "${HERD_FAKE_VERIFY_SKIP_ONCE:-}" && ! -f "${STATE_DIR}/verify-skipped" ]]; then
+                # The verifier misses its first prompt and stays idle.
+                touch "${STATE_DIR}/verify-skipped"
+                round=skip
+              fi
               mkdir -p "${clone}/.herd/reviews" "${clone}/tests/adversarial"
+              [[ "${round}" == skip ]] && scenario=skip
               case "${scenario}" in
+                skip) : ;;
                 fail-then-pass|forget-comments)
                   if [[ "${round}" == "1" ]]; then
                     echo 'failing' >"${clone}/tests/adversarial/r1.sh"
@@ -247,6 +254,12 @@ JSON
         json_ok "{\"id\":\"cli:agent:prompt\",\"result\":{\"type\":\"agent_prompted\",\"agent\":{\"name\":\"${target}\",\"pane_id\":\"w1:p1\",\"terminal_id\":\"t1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"focused\":false,\"agent_status\":\"idle\",\"revision\":1}}}"
         ;;
       list)
+        # herdr down once: the first agent list fails.
+        if [[ -n "${HERD_FAKE_HERDR_DOWN_ONCE:-}" && ! -f "${STATE_DIR}/herdr-was-down" ]]; then
+          touch "${STATE_DIR}/herdr-was-down"
+          echo 'herdr: connection refused' >&2
+          exit 1
+        fi
         json_ok '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[]}}'
         ;;
       get)

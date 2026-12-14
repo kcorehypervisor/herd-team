@@ -234,13 +234,13 @@ test_feature_never_pass() {
   local proj
   proj="$(mktemp -d)/proj"
   make_project "${proj}"
-  if (cd "${proj}" && BLOCK_WAIT=10 MAX_ROUNDS=2 "${HT}" feature "never passes"); then
-    fail "should fail max rounds"
-  fi
-  local status
-  status="$(cat "${proj}/.herd/runs/never-passes/status")"
-  assert_eq "${status}" "failed:max-rounds" "never pass"
-  pass "feature never pass"
+  # At MAX_ROUNDS the PR is flagged for a person and the loop waits; the
+  # fake person merges it.
+  (cd "${proj}" && BLOCK_WAIT=10 MAX_ROUNDS=2 HERD_FAKE_HUMAN=merge "${HT}" feature "never passes") \
+    || fail "the loop must not fail at MAX_ROUNDS"
+  assert_eq "$(cat "${proj}/.herd/runs/never-passes/status")" "merged" "flagged run merged by a person"
+  grep -q 'flagged for human review' "${proj}/.herd/runs/never-passes/log/events.log" || fail "not flagged"
+  pass "MAX_ROUNDS flags the PR for review instead of failing"
 }
 
 test_feature_blocked() {
@@ -261,16 +261,15 @@ test_feature_blocked() {
 test_feature_tamper() {
   setup_path
   export HERD_FAKE_SCENARIO=tamper
-  local proj
+  local proj clone
   proj="$(mktemp -d)/proj"
   make_project "${proj}"
-  if (cd "${proj}" && BLOCK_WAIT=10 "${HT}" feature "tamper adv"); then
-    fail "tamper should fail"
-  fi
-  local status
-  status="$(cat "${proj}/.herd/runs/tamper-adv/status")"
-  assert_eq "${status}" "failed:adversarial-tamper" "tamper"
-  pass "programmer tamper detected"
+  (cd "${proj}" && BLOCK_WAIT=10 "${HT}" feature "tamper adv") || fail "tampering must not stop the loop"
+  clone="$(cat "${proj}/.herd/runs/tamper-adv/clone")"
+  assert_eq "$(cat "${proj}/.herd/runs/tamper-adv/status")" "merged" "tamper run continues"
+  [[ -z "$(git -C "${clone}" ls-files tests/adversarial/cheat_test.sh)" ]] || fail "programmer edit to tests/adversarial not reverted"
+  grep -q 'reverted' "${proj}/.herd/runs/tamper-adv/log/events.log" || fail "revert not logged"
+  pass "programmer edits to tests/adversarial are reverted and the loop goes on"
 }
 
 test_certainty_human() {
@@ -392,23 +391,20 @@ test_missing_comments_line_reminds() {
 test_resume_after_driver_stops() {
   setup_path
   export HERD_FAKE_SCENARIO=fail-then-pass
-  local proj
+  local proj runs clone
   proj="$(mktemp -d)/proj"
   make_project "${proj}"
-  # The driver stops after the round-1 FAIL, as a killed ht would.
-  if (cd "${proj}" && BLOCK_WAIT=10 MAX_ROUNDS=1 "${HT}" feature "resume me"); then
-    fail "round-1 FAIL with MAX_ROUNDS=1 should stop"
-  fi
-  local clone
-  clone="$(cat "${proj}/.herd/runs/resume-me/clone")"
+  runs="$(start_and_crash "${proj}" "resume me" resume-me BLOCK_WAIT=0 IDLE_NUDGE=0)"
+  clone="$(cat "${runs}/clone")"
+  # The verifier writes its review after the driver died.
+  printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nfinding: broken\n' >"${clone}/.herd/reviews/round-1.md"
   [[ -z "$(task_file "${clone}" fix-2)" ]] || fail "no fix task before resume"
   # As if PR and review 1 came from outside ht: no URL known, nothing posted.
-  rm -f "${proj}/.herd/runs/resume-me/pr-url" "${proj}/.herd/runs/resume-me/commented-1" \
-    "${HERD_FAKE_GH_STATE}/comments.log"
-  (cd "${proj}" && BLOCK_WAIT=10 MAX_ROUNDS=0 "${HT}" resume resume-me)
-  assert_eq "$(cat "${proj}/.herd/runs/resume-me/status")" "merged" "resumed run merges"
+  rm -f "${runs}/pr-url" "${runs}/commented-1" "${HERD_FAKE_GH_STATE}/comments.log"
+  (cd "${proj}" && BLOCK_WAIT=10 "${HT}" resume resume-me)
+  assert_eq "$(cat "${runs}/status")" "merged" "resumed run merges"
   grep -q 'fix-2.md' "${HERD_FAKE_STATE}/prompts.log" || fail "resume should prompt fix-2.md"
-  grep -q 'resume at round 1 stage review' "${proj}/.herd/runs/resume-me/log/events.log" || fail "resume point"
+  grep -q 'resume at round 1 stage review' "${runs}/log/events.log" || fail "resume point"
   assert_eq "$(grep -c 'pull/1' "${HERD_FAKE_GH_STATE}/comments.log")" "2" "resume backfills review 1 and posts review 2 once each"
   pass "resume continues from the last review"
 }
@@ -493,24 +489,19 @@ test_one_driver_per_run() {
 test_resume_all_restarts_dead_drivers() {
   setup_path
   export HERD_FAKE_SCENARIO=fail-then-pass
-  local proj
+  local proj runs
   proj="$(mktemp -d)/proj"
   make_project "${proj}"
-  if (cd "${proj}" && MAX_ROUNDS=1 TEST_CMD='echo kept-test-cmd' "${HT}" feature "watch me"); then
-    fail "round-1 FAIL with MAX_ROUNDS=1 should stop"
-  fi
-  local runs="${proj}/.herd/runs/watch-me"
+  runs="$(start_and_crash "${proj}" "watch me" watch-me BLOCK_WAIT=0 IDLE_NUDGE=0 TEST_CMD='echo kept-test-cmd')"
   assert_eq "$(cat "${runs}/test-cmd")" "echo kept-test-cmd" "TEST_CMD kept with the run"
-  # failed:* is terminal: resume --all leaves it alone.
+  # A finished run is left alone.
+  echo "merged" >"${runs}/status"
   (cd / && "${HT}" resume --all)
-  [[ ! -f "${runs}/log/driver.log" ]] || fail "terminal run should not be resumed"
-  echo "blocked:programmer" >"${runs}/status"
-  (cd / && MAX_ROUNDS=0 "${HT}" resume --all)
-  local i
-  for i in $(seq 1 50); do
-    [[ "$(cat "${runs}/status")" == "merged" ]] && break
-    sleep 0.2
-  done
+  [[ ! -f "${runs}/log/driver.log" ]] || fail "finished run should not be resumed"
+  echo "blocked:verifier" >"${runs}/status"
+  printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nfinding: broken\n' >"$(cat "${runs}/clone")/.herd/reviews/round-1.md"
+  (cd / && "${HT}" resume --all)
+  wait_status "${runs}/status" merged || true
   assert_eq "$(cat "${runs}/status")" "merged" "watchdog-resumed run merges"
   grep -q 'watchdog: driver gone' "${runs}/log/events.log" || fail "watchdog event"
   grep -q 'echo kept-test-cmd' "$(task_file "$(cat "${runs}/clone")" fix-2)" || fail "resume should reuse the kept TEST_CMD"
@@ -574,19 +565,20 @@ test_stuck_test_goes_to_designer() {
   pass "a test stuck for STUCK_ROUNDS reviews goes to the designer"
 }
 
-test_stuck_after_ruling_stops() {
+test_stuck_after_ruling_keeps_going() {
   setup_path
   export HERD_FAKE_SCENARIO=stuck-forever
   local proj
   proj="$(mktemp -d)/proj"
   make_project "${proj}"
-  if (cd "${proj}" && MAX_ROUNDS=0 "${HT}" feature "stuck forever"); then
-    fail "a test stuck after the ruling should stop the run"
-  fi
-  assert_eq "$(cat "${proj}/.herd/runs/stuck-forever/status")" "failed:stuck" "stuck after ruling"
+  (cd "${proj}" && MAX_ROUNDS=5 HERD_FAKE_HUMAN=merge "${HT}" feature "stuck forever") \
+    || fail "a stuck test must not stop the loop"
+  assert_eq "$(cat "${proj}/.herd/runs/stuck-forever/status")" "merged" "stuck run reaches the person"
+  grep -q 'ruled review-2' "${HERD_FAKE_STATE}/rulings.log" || fail "first ruling"
+  grep -q 'ruled review-4' "${HERD_FAKE_STATE}/rulings.log" || fail "designer asked again while still stuck"
   grep -q 'test_never' "${proj}/.herd/runs/stuck-forever/stuck-tests" || fail "stuck tests recorded"
-  assert_eq "$(grep -c ruled "${HERD_FAKE_STATE}/rulings.log")" "1" "designer asked once"
-  pass "a test still stuck after the ruling needs a person"
+  grep -q 'tests stuck after a ruling' "${proj}/.herd/runs/stuck-forever/log/events.log" || fail "PR note about stuck tests"
+  pass "a test stuck after a ruling goes back to the designer; the loop goes on"
 }
 
 # Newest task file for a name, e.g. task_file "$clone" fix-2.
@@ -623,6 +615,96 @@ test_progress_is_not_stuck() {
   pass "an end-to-end test failing while other findings are fixed is progress"
 }
 
+# Wait (up to ~30s) until a run's status file reads <want>.
+wait_status() {
+  local file="$1" want="$2" i
+  for i in $(seq 1 300); do
+    [[ "$(cat "${file}" 2>/dev/null)" == "${want}" ]] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+# Start ht feature in the background with a verifier that misses its first
+# prompt, wait until the driver waits on it, then kill -9 the driver (a
+# crash: no traps run). Prints the run dir.
+start_and_crash() {
+  local proj="$1" desc="$2" slug="$3"
+  shift 3
+  ( cd "${proj}" && env HERD_FAKE_VERIFY_SKIP_ONCE=1 "$@" "${HT}" feature "${desc}" >/dev/null 2>&1 ) &
+  local bg=$!
+  wait_status "${proj}/.herd/runs/${slug}/status" "blocked:verifier" || fail "driver never waited on the verifier"
+  kill -9 "$(cat "${proj}/.herd/runs/${slug}/driver-pid")"
+  wait "${bg}" 2>/dev/null || true
+  printf '%s\n' "${proj}/.herd/runs/${slug}"
+}
+
+test_merge_without_self_approval() {
+  setup_path
+  export HERD_FAKE_SCENARIO=pass HERD_FAKE_APPROVE_FAIL=1
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && "${HT}" feature "own pr") || fail "refused approval must not stop the loop"
+  assert_eq "$(cat "${proj}/.herd/runs/own-pr/status")" "merged" "merged without approval"
+  grep -q 'approval skipped' "${proj}/.herd/runs/own-pr/log/events.log" || fail "approval failure logged"
+  pass "GitHub refusing self-approval still merges"
+}
+
+test_supervisor_restarts_driver() {
+  setup_path
+  export HERD_FAKE_SCENARIO=fail-then-pass
+  local proj runs
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  runs="$(start_and_crash "${proj}" "keep going" keep-going BLOCK_WAIT=0 IDLE_NUDGE=0)"
+  printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nfinding: broken\n' >"$(cat "${runs}/clone")/.herd/reviews/round-1.md"
+  # herdr is down for the first try: the driver dies, the supervisor retries.
+  (cd "${proj}" && HERD_FAKE_HERDR_DOWN_ONCE=1 "${HT}" resume keep-going --detach)
+  wait_status "${runs}/status" merged || true
+  assert_eq "$(cat "${runs}/status")" "merged" "supervised run merges"
+  grep -q 'restarting it in' "${runs}/log/events.log" || fail "supervisor did not restart the driver"
+  pass "the supervisor restarts a driver that exits early"
+}
+
+test_foreground_driver_hands_off() {
+  setup_path
+  export HERD_FAKE_SCENARIO=pass HERD_FAKE_VERIFY_SKIP_ONCE=1
+  local proj runs bg
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  ( cd "${proj}" && HERD_AUTO_SUPERVISE=1 BLOCK_WAIT=0 IDLE_NUDGE=0 "${HT}" feature "hand off" >/dev/null 2>&1 ) &
+  bg=$!
+  runs="${proj}/.herd/runs/hand-off"
+  wait_status "${runs}/status" "blocked:verifier" || fail "driver never waited on the verifier"
+  # Ctrl-C or a closed terminal: the run must carry on in the background.
+  kill -TERM "$(cat "${runs}/driver-pid")"
+  wait "${bg}" 2>/dev/null || true
+  wait_status "${runs}/status" merged || true
+  assert_eq "$(cat "${runs}/status")" "merged" "handed-off run merges"
+  grep -q 'handing the run to a supervisor' "${runs}/log/events.log" || fail "no handoff"
+  pass "a foreground driver that is killed hands the run to a supervisor"
+}
+
+test_stop_ends_a_run() {
+  setup_path
+  export HERD_FAKE_SCENARIO=blocked
+  local proj runs bg
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  ( cd "${proj}" && HERD_AUTO_SUPERVISE=1 BLOCK_WAIT=0 IDLE_NUDGE=0 "${HT}" feature "stop me" >/dev/null 2>&1 ) &
+  bg=$!
+  runs="${proj}/.herd/runs/stop-me"
+  wait_status "${runs}/status" "blocked:verifier" || fail "driver never waited on the verifier"
+  (cd "${proj}" && "${HT}" stop stop-me)
+  wait "${bg}" 2>/dev/null || true
+  sleep 1
+  assert_eq "$(cat "${runs}/status")" "stopped" "stopped"
+  [[ ! -f "${runs}/supervisor-pid" ]] || ! kill -0 "$(cat "${runs}/supervisor-pid")" 2>/dev/null \
+    || fail "ht stop must not hand off to a supervisor"
+  pass "ht stop is the one way to end an unfinished run"
+}
+
 main() {
   test_render_special_chars
   test_ws_new_idempotent
@@ -648,9 +730,13 @@ main() {
   test_detach_returns_at_once
   test_design_question_goes_to_designer
   test_stuck_test_goes_to_designer
-  test_stuck_after_ruling_stops
+  test_stuck_after_ruling_keeps_going
   test_task_files_are_timestamped
   test_progress_is_not_stuck
+  test_merge_without_self_approval
+  test_supervisor_restarts_driver
+  test_foreground_driver_hands_off
+  test_stop_ends_a_run
   test_certainty_human
   test_changes_requested
   test_import_local_bare

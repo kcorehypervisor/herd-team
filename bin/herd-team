@@ -43,6 +43,7 @@ Usage:
   ht resume <slug> [--detach]
   ht resume --all              (restart every unfinished run whose driver died)
   ht watchdog <install|uninstall|status>
+  ht stop <slug>               (the only way to end an unfinished run)
   ht coordinate "<goal>"
   ht status
   ht clean <slug>
@@ -78,6 +79,8 @@ main() {
     feature) cmd_feature "$@" ;;
     resume) cmd_resume "$@" ;;
     watchdog) cmd_watchdog "$@" ;;
+    drive) cmd_drive "$@" ;;
+    stop) cmd_stop "$@" ;;
     coordinate) cmd_coordinate "$@" ;;
     status) cmd_status "$@" ;;
     clean) cmd_clean "$@" ;;

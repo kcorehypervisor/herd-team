@@ -51,11 +51,15 @@ herd_team_set_defaults() {
   IDLE_POLL="${IDLE_POLL:-10}"
   # A test failing in this many consecutive reviews, with nothing fixed in
   # between, goes to the designer; still stuck STUCK_ROUNDS rounds after a
-  # ruling that covered it, the run stops as failed:stuck. 0 turns this off.
+  # ruling, it goes to the designer again and the PR gets a note. 0 = off.
   STUCK_ROUNDS="${STUCK_ROUNDS:-2}"
   # Send /new (opencode, codex) or /clear (claude) to the programmer and
   # verifier before each new round.
   FRESH_SESSION_PER_ROUND="${FRESH_SESSION_PER_ROUND:-1}"
+  # The supervisor's wait before restarting a driver that exited early,
+  # doubling up to the max.
+  SUPERVISE_BACKOFF="${SUPERVISE_BACKOFF:-30}"
+  SUPERVISE_BACKOFF_MAX="${SUPERVISE_BACKOFF_MAX:-600}"
 }
 
 load_conf_file() {
@@ -79,6 +83,7 @@ load_config() {
   local env_design_approval="${DESIGN_APPROVAL-}"
   local env_test_cmd="${TEST_CMD-}"
   local env_stuck_rounds="${STUCK_ROUNDS-}" env_fresh="${FRESH_SESSION_PER_ROUND-}"
+  local env_backoff="${SUPERVISE_BACKOFF-}" env_backoff_max="${SUPERVISE_BACKOFF_MAX-}"
   local env_idle_nudge="${IDLE_NUDGE-}" env_idle_nudge_max="${IDLE_NUDGE_MAX-}" env_idle_poll="${IDLE_POLL-}"
 
   herd_team_set_defaults
@@ -100,6 +105,8 @@ load_config() {
   [[ -n "${env_idle_poll}" ]] && IDLE_POLL="${env_idle_poll}"
   [[ -n "${env_stuck_rounds}" ]] && STUCK_ROUNDS="${env_stuck_rounds}"
   [[ -n "${env_fresh}" ]] && FRESH_SESSION_PER_ROUND="${env_fresh}"
+  [[ -n "${env_backoff}" ]] && SUPERVISE_BACKOFF="${env_backoff}"
+  [[ -n "${env_backoff_max}" ]] && SUPERVISE_BACKOFF_MAX="${env_backoff_max}"
 
   if [[ "${PROGRAMMER_KIND}" == "${VERIFIER_KIND}" && "${PROGRAMMER_MODEL}" == "${VERIFIER_MODEL}" && "${PROGRAMMER_ARGS}" == "${VERIFIER_ARGS}" ]]; then
     die "programmer and verifier must differ (kind/model/args)"

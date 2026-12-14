@@ -3,9 +3,14 @@
 # Driver ownership, the run registry, and unattended recovery.
 #
 # A run is driven by one ht process. It records its PID in the run's
-# driver-pid file and lists the run in a per-user registry, so that
-# `ht resume --all` (run by the watchdog timer) can restart any unfinished
-# run whose driver has died.
+# driver-pid file and lists the run in a per-user registry.
+#
+# A run only ends when its PR is merged (or it passed with no PR), or when
+# a person runs `ht stop`. Everything else keeps the loop going:
+#   - a background run is a supervisor (`ht drive`) that restarts its
+#     driver whenever it exits early, with a backoff;
+#   - a foreground driver that exits early hands the run to a supervisor;
+#   - `ht resume --all` (the optional watchdog timer) covers reboots.
 
 HERD_TEAM_DRIVER_CLAIMS=()
 
@@ -26,10 +31,12 @@ register_run() {
   grep -qxF "${line}" "${reg}" 2>/dev/null || printf '%s\n' "${line}" >>"${reg}"
 }
 
-# merged, passed and failed:* need a person; everything else is in flight.
+# merged, passed and stopped are done. failed:* is only left by a start
+# that could not begin (a clone rebase conflict) or an explicit BLOCK_WAIT.
+# Everything else, blocked:human-review included, is in flight.
 run_is_terminal() {
   case "$1" in
-    merged|passed|failed:*) return 0 ;;
+    merged|passed|stopped|failed:*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -43,14 +50,32 @@ driver_alive() {
   ps -p "${pid}" -o args= 2>/dev/null | grep -q 'herd-team'
 }
 
+supervisor_alive() {
+  local project_root="$1" slug="$2" pid
+  pid="$(read_meta "${project_root}" "${slug}" "supervisor-pid")"
+  [[ -n "${pid}" ]] || return 1
+  kill -0 "${pid}" 2>/dev/null || return 1
+  ps -p "${pid}" -o args= 2>/dev/null | grep -q 'herd-team'
+}
+
+# On exit, give up the driver claim. A driver that is not under a
+# supervisor and leaves its run unfinished (a crash, Ctrl-C, a closed
+# terminal) hands the run to a background supervisor.
 release_driver_claims() {
-  local claim project_root slug
+  local claim project_root slug status
   for claim in "${HERD_TEAM_DRIVER_CLAIMS[@]}"; do
     project_root="${claim%$'\t'*}"
     slug="${claim##*$'\t'}"
     if [[ "$(read_meta "${project_root}" "${slug}" "driver-pid")" == "$$" ]]; then
       rm -f "$(run_dir "${project_root}" "${slug}")/driver-pid"
     fi
+    [[ "${HERD_SUPERVISED:-0}" == "1" || "${HERD_AUTO_SUPERVISE:-1}" == "0" ]] && continue
+    status="$(get_status "${project_root}" "${slug}")"
+    run_is_terminal "${status}" && continue
+    supervisor_alive "${project_root}" "${slug}" && continue
+    append_log "${project_root}" "${slug}" "driver exited while ${status}; handing the run to a supervisor"
+    start_detached_driver "${project_root}" "${slug}"
+    printf 'ht: %s continues in the background; log: %s\n' "${slug}" "$(driver_log "${project_root}" "${slug}")" >&2
   done
 }
 
@@ -64,7 +89,13 @@ claim_driver() {
   write_meta "${project_root}" "${slug}" "driver-pid" "$$"
   register_run "${project_root}" "${slug}"
   if (( ${#HERD_TEAM_DRIVER_CLAIMS[@]} == 0 )); then
+    # Signals exit through the EXIT trap, so a Ctrl-C or a closed terminal
+    # still hands the run to a supervisor (kill -9 cannot be caught: the
+    # watchdog or ht resume --all covers that).
     trap release_driver_claims EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
   fi
   HERD_TEAM_DRIVER_CLAIMS+=("${project_root}"$'\t'"${slug}")
 }
@@ -91,16 +122,79 @@ driver_log() {
   printf '%s/log/driver.log\n' "$(run_dir "$1" "$2")"
 }
 
-# Start `ht resume <slug>` in its own session. Every fd of the background
-# list goes to the log: an inherited stdout (say, a caller's $(...)) would
-# keep the caller waiting until the driver exits.
+# Start a supervisor (`ht drive <slug>`) in its own session. Every fd of
+# the background list goes to the log: an inherited stdout (say, a
+# caller's $(...)) would keep the caller waiting until the run ends.
 start_detached_driver() {
   local project_root="$1" slug="$2" logf
   ensure_run_dir "${project_root}" "${slug}" >/dev/null
   logf="$(driver_log "${project_root}" "${slug}")"
   mkdir -p "$(dirname "${logf}")"
-  ( { cd "${project_root}" && exec setsid nohup "${HERD_TEAM_ROOT}/bin/herd-team" resume "${slug}"; } \
+  ( { cd "${project_root}" && exec env -u HERD_SUPERVISED -u TEST_CMD setsid nohup "${HERD_TEAM_ROOT}/bin/herd-team" drive "${slug}"; } \
       >>"${logf}" 2>&1 </dev/null & )
+}
+
+SUPERVISED_RUN=()
+
+release_supervisor() {
+  (( ${#SUPERVISED_RUN[@]} == 2 )) || return 0
+  if [[ "$(read_meta "${SUPERVISED_RUN[0]}" "${SUPERVISED_RUN[1]}" "supervisor-pid")" == "$$" ]]; then
+    rm -f "$(run_dir "${SUPERVISED_RUN[0]}" "${SUPERVISED_RUN[1]}")/supervisor-pid"
+  fi
+}
+
+# ht drive <slug>: run `ht resume <slug>` until the run is done, starting
+# it again whenever it exits early (an error, herdr down, a killed agent
+# pane). The wait between tries doubles up to SUPERVISE_BACKOFF_MAX.
+cmd_drive() {
+  local slug="${1:-}"
+  [[ -n "${slug}" ]] || die "usage: ht drive <slug>"
+  local project_root
+  project_root="$(find_project_root)" || die "not inside a git project"
+  load_config "${project_root}"
+  local pid
+  pid="$(read_meta "${project_root}" "${slug}" "supervisor-pid")"
+  if [[ "${pid}" != "$$" ]] && supervisor_alive "${project_root}" "${slug}"; then
+    die "${slug} already has a supervisor (pid ${pid})"
+  fi
+  write_meta "${project_root}" "${slug}" "supervisor-pid" "$$"
+  register_run "${project_root}" "${slug}"
+  SUPERVISED_RUN=("${project_root}" "${slug}")
+  trap release_supervisor EXIT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  local backoff="${SUPERVISE_BACKOFF}" started status
+  while true; do
+    status="$(get_status "${project_root}" "${slug}")"
+    run_is_terminal "${status}" && break
+    started="$(date +%s)"
+    # The run's TEST_CMD is kept with it (test-cmd). load_config exported
+    # the config files' value, which must not look like an override.
+    env -u TEST_CMD HERD_SUPERVISED=1 "${HERD_TEAM_ROOT}/bin/herd-team" resume "${slug}" || true
+    status="$(get_status "${project_root}" "${slug}")"
+    run_is_terminal "${status}" && break
+    (( $(date +%s) - started > 600 )) && backoff="${SUPERVISE_BACKOFF}"
+    append_log "${project_root}" "${slug}" "driver exited while ${status}; restarting it in ${backoff}s"
+    sleep "${backoff}"
+    backoff=$(( backoff * 2 ))
+    (( backoff > SUPERVISE_BACKOFF_MAX )) && backoff="${SUPERVISE_BACKOFF_MAX}"
+  done
+  append_log "${project_root}" "${slug}" "supervisor done: ${status}"
+}
+
+# ht stop <slug>: the one way to end an unfinished run.
+cmd_stop() {
+  local slug="${1:-}"
+  [[ -n "${slug}" ]] || die "usage: ht stop <slug>"
+  local project_root pid key
+  project_root="$(find_project_root)" || die "not inside a git project"
+  set_status "${project_root}" "${slug}" "stopped"
+  for key in supervisor-pid driver-pid; do
+    pid="$(read_meta "${project_root}" "${slug}" "${key}")"
+    [[ -n "${pid}" ]] && kill "${pid}" 2>/dev/null || true
+  done
+  append_log "${project_root}" "${slug}" "stopped by ht stop"
+  info "stopped ${slug}; ht resume ${slug} --detach starts it again"
 }
 
 # Restart every registered, unfinished run whose driver is gone.
@@ -118,7 +212,8 @@ cmd_resume_all() {
     [[ -d "$(run_dir "${project_root}" "${slug}")" ]] || continue
     printf '%s\t%s\n' "${project_root}" "${slug}" >>"${keep}"
     status="$(get_status "${project_root}" "${slug}")"
-    if run_is_terminal "${status}" || driver_alive "${project_root}" "${slug}"; then
+    if run_is_terminal "${status}" || driver_alive "${project_root}" "${slug}" \
+      || supervisor_alive "${project_root}" "${slug}"; then
       continue
     fi
     append_log "${project_root}" "${slug}" "watchdog: driver gone while ${status}; resuming"
