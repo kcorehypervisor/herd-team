@@ -22,10 +22,11 @@ cmd_coordinate() {
   fi
 
   install_role_skills "${project_root}"
-  render_template "${HERD_TEAM_PROMPTS}/coordinator.md" "${project_root}/.herd/tasks/coordinate.md" \
+  local coord_task
+  coord_task="$(render_task "${project_root}" coordinate "${HERD_TEAM_PROMPTS}/coordinator.md" \
     GOAL "${goal}" \
     BASE "${BASE_BRANCH}" \
-    WORKSPACE_AGENTS "${workspace_agents:-none}"
+    WORKSPACE_AGENTS "${workspace_agents:-none}")"
 
   local plan c_name=""
   plan="$(plan_file "${project_root}")"
@@ -48,7 +49,7 @@ cmd_coordinate() {
     root_pane="$(printf '%s\n' "${created}" | extract_root_pane)"
     c_name="$(agent_name c "$(slugify "${goal}")")"
     herdr_agent_start_role coordinator "${c_name}" "${root_pane}"
-    herdr_agent_prompt_wait "${c_name}" "Read and follow .herd/tasks/coordinate.md" "$(role_timeout coordinator)"
+    herdr_agent_prompt_wait "${c_name}" "Read and follow ${coord_task}" "$(role_timeout coordinator)"
 
     wait_for_file "${project_root}" "plan" "coordinator" "${plan}" "${BLOCK_WAIT}"
     validate_plan "${plan}"
@@ -161,7 +162,7 @@ cmd_coordinate() {
       local old
       old="$(mktemp)"
       cp "${plan}" "${old}"
-      herdr_agent_prompt_wait "${c_name}" "Read and follow .herd/tasks/coordinate.md and rescope only pending nodes in .herd/plan.json" "$(role_timeout coordinator)"
+      herdr_agent_prompt_wait "${c_name}" "Read and follow ${coord_task} and rescope only pending nodes in .herd/plan.json" "$(role_timeout coordinator)"
       HERD_PLAN_PROJECT="${project_root}" validate_plan_edit "${old}" "${plan}"
       while IFS= read -r slug; do
         local old_desc new_desc

@@ -302,6 +302,48 @@ start_feature_agents() {
   write_meta "${PROJECT_ROOT_FOR_RUN}" "${slug}" "clone" "${clone}"
 }
 
+# Task files are .herd/tasks/<UTC timestamp>-<name>.md (for example
+# 20261214T160130Z-fix-3.md), so the directory lists in the order the work
+# happened. task_rel finds the newest file for a name; runs started before
+# this convention have files without the prefix, which are still found.
+new_task_rel() {
+  printf '.herd/tasks/%s-%s.md\n' "$(date -u +%Y%m%dT%H%M%SZ)" "$1"
+}
+
+task_rel() {
+  local dir="$1" name="$2" f base found=""
+  for f in "${dir}"/.herd/tasks/*.md; do
+    [[ -f "${f}" ]] || continue
+    base="$(basename "${f}")"
+    if [[ "${base}" =~ ^[0-9]{8}T[0-9]{6}Z-(.+)\.md$ && "${BASH_REMATCH[1]}" == "${name}" ]]; then
+      found=".herd/tasks/${base}"
+    fi
+  done
+  if [[ -z "${found}" && -f "${dir}/.herd/tasks/${name}.md" ]]; then
+    found=".herd/tasks/${name}.md"
+  fi
+  [[ -n "${found}" ]] && printf '%s\n' "${found}"
+  return 0
+}
+
+# Name of a task file without its timestamp: build-2, fix-3, verify-1, ...
+task_name_of() {
+  local base
+  base="$(basename "$1" .md)"
+  [[ "${base}" =~ ^[0-9]{8}T[0-9]{6}Z-(.+)$ ]] && base="${BASH_REMATCH[1]}"
+  printf '%s\n' "${base}"
+}
+
+# Render a prompt template into a new task file; prints its relative path.
+render_task() {
+  local dir="$1" name="$2" template="$3" rel
+  shift 3
+  rel="$(new_task_rel "${name}")"
+  mkdir -p "${dir}/.herd/tasks"
+  render_template "${template}" "${dir}/${rel}" "$@"
+  printf '%s\n' "${rel}"
+}
+
 # Every task names its role skill by path, so copy the skills into the
 # clone's (git-excluded) .herd/skills. Agents then follow the same rules
 # whether or not the project was adopted or ht setup-global was run.
@@ -375,11 +417,12 @@ run_feature_pipeline() {
   local design_path="docs/design/${slug}.md"
 
   local workspace_rules="${workspace_agents:-none}"
-  render_template "${HERD_TEAM_PROMPTS}/designer.md" "${clone}/.herd/tasks/design.md" \
+  local design_task
+  design_task="$(render_task "${clone}" design "${HERD_TEAM_PROMPTS}/designer.md" \
     FEATURE "${feature}" \
     SLUG "${slug}" \
     BASE "${BASE_BRANCH}" \
-    WORKSPACE_AGENTS "${workspace_rules}"
+    WORKSPACE_AGENTS "${workspace_rules}")"
 
   trust_claude_dir "${clone}"
   start_feature_agents "${clone}" "${slug}" "${label}" "${workspace_agents}"
@@ -389,7 +432,7 @@ run_feature_pipeline() {
   p_name="$(read_meta "${project_root}" "${slug}" "agent-programmer")"
   v_name="$(read_meta "${project_root}" "${slug}" "agent-verifier")"
 
-  prompt_role "${project_root}" "${slug}" designer ".herd/tasks/design.md"
+  prompt_role "${project_root}" "${slug}" designer "${design_task}"
   wait_for_file "${project_root}" "${slug}" "designer" "${clone}/${design_path}"
 
   if [[ "${DESIGN_APPROVAL}" == "1" ]]; then
@@ -479,7 +522,7 @@ post_review_comments() {
 
 render_fix_task() {
   local clone="$1" feature="$2" slug="$3" design_path="$4" round="$5" comments="$6" workspace_rules="$7"
-  render_template "${HERD_TEAM_PROMPTS}/fix.md" "${clone}/.herd/tasks/fix-${round}.md" \
+  render_task "${clone}" "fix-${round}" "${HERD_TEAM_PROMPTS}/fix.md" \
     FEATURE "${feature}" \
     SLUG "${slug}" \
     DESIGN "${design_path}" \
@@ -490,7 +533,7 @@ render_fix_task() {
     ADV_DIR "${ADV_TEST_DIR}" \
     TEST_CMD "${TEST_CMD:-true}" \
     COMMENTS "${comments}" \
-    WORKSPACE_AGENTS "${workspace_rules}"
+    WORKSPACE_AGENTS "${workspace_rules}" >/dev/null
 }
 
 # The build/verify loop. Stages, in order, for one round:
@@ -520,7 +563,8 @@ feature_rounds() {
     if [[ "${stage}" == "prompt" ]]; then
       write_meta "${project_root}" "${slug}" "pre-${round}" "$(git -C "${clone}" rev-parse HEAD)"
       if (( round == 1 )); then
-        render_template "${HERD_TEAM_PROMPTS}/programmer.md" "${clone}/.herd/tasks/build-${round}.md" \
+        local build_task
+        build_task="$(render_task "${clone}" "build-${round}" "${HERD_TEAM_PROMPTS}/programmer.md" \
           FEATURE "${feature}" \
           SLUG "${slug}" \
           DESIGN "${design_path}" \
@@ -528,12 +572,12 @@ feature_rounds() {
           BASE "${BASE_BRANCH}" \
           ADV_DIR "${ADV_TEST_DIR}" \
           TEST_CMD "${TEST_CMD:-true}" \
-          WORKSPACE_AGENTS "${workspace_rules}"
-        prompt_role "${project_root}" "${slug}" programmer ".herd/tasks/build-${round}.md"
+          WORKSPACE_AGENTS "${workspace_rules}")"
+        prompt_role "${project_root}" "${slug}" programmer "${build_task}"
       else
         set_status "${project_root}" "${slug}" "fixing:round-${round}"
         fresh_session "${project_root}" "${slug}" programmer
-        prompt_role "${project_root}" "${slug}" programmer ".herd/tasks/fix-${round}.md"
+        prompt_role "${project_root}" "${slug}" programmer "$(task_rel "${clone}" "fix-${round}")"
       fi
       append_log "${project_root}" "${slug}" "round ${round}: programmer prompted"
       stage="wait"
@@ -544,7 +588,7 @@ feature_rounds() {
       if (( round > 1 )); then
         wait_for_line "${project_root}" "${slug}" "programmer" "${clone}/.herd/build-${round}.md" \
           "COMMENTS: FULFILLED" \
-          "Your .herd/build-${round}.md does not end with the line COMMENTS: FULFILLED. Finish every comment in .herd/tasks/fix-${round}.md, commit, then add that line as the last line of .herd/build-${round}.md."
+          "Your .herd/build-${round}.md does not end with the line COMMENTS: FULFILLED. Finish every comment in $(task_rel "${clone}" "fix-${round}"), commit, then add that line as the last line of .herd/build-${round}.md."
       fi
       local pre
       pre="$(read_meta "${project_root}" "${slug}" "pre-${round}")"
@@ -575,7 +619,8 @@ feature_rounds() {
       local prev_review="none"
       (( round > 1 )) && prev_review=".herd/reviews/round-$((round - 1)).md"
       (( round > 1 )) && fresh_session "${project_root}" "${slug}" verifier
-      render_template "${HERD_TEAM_PROMPTS}/verifier.md" "${clone}/.herd/tasks/verify-${round}.md" \
+      local verify_task
+      verify_task="$(render_task "${clone}" "verify-${round}" "${HERD_TEAM_PROMPTS}/verifier.md" \
         FEATURE "${feature}" \
         SLUG "${slug}" \
         DESIGN "${design_path}" \
@@ -587,8 +632,8 @@ feature_rounds() {
         BUILD ".herd/build-${round}.md" \
         PREV_REVIEW "${prev_review}" \
         RULINGS "$(rulings_for_round "${clone}" "${round}")" \
-        WORKSPACE_AGENTS "${workspace_rules}"
-      prompt_role "${project_root}" "${slug}" verifier ".herd/tasks/verify-${round}.md"
+        WORKSPACE_AGENTS "${workspace_rules}")"
+      prompt_role "${project_root}" "${slug}" verifier "${verify_task}"
       append_log "${project_root}" "${slug}" "round ${round}: verifier prompted"
       stage="review"
     fi
@@ -667,18 +712,17 @@ resume_point() {
     return 0
   fi
   local n=0 f k
-  for f in "${clone}"/.herd/tasks/build-*.md "${clone}"/.herd/tasks/fix-*.md; do
+  for f in "${clone}"/.herd/tasks/*.md; do
     [[ -f "${f}" ]] || continue
-    k="$(basename "${f}" .md)"
-    k="${k##*-}"
-    [[ "${k}" =~ ^[0-9]+$ ]] || continue
+    [[ "$(task_name_of "${f}")" =~ ^(build|fix)-([0-9]+)$ ]] || continue
+    k="${BASH_REMATCH[2]}"
     (( k > n )) && n="${k}"
   done
   if (( n == 0 )); then
     printf '1 prompt\n'
   elif [[ -f "${clone}/.herd/reviews/round-${n}.md" ]]; then
     printf '%s review\n' "${n}"
-  elif [[ -f "${clone}/.herd/tasks/verify-${n}.md" ]]; then
+  elif [[ -n "$(task_rel "${clone}" "verify-${n}")" ]]; then
     printf '%s verified\n' "${n}"
   elif [[ -f "${clone}/.herd/build-${n}.md" ]]; then
     printf '%s verify\n' "${n}"
@@ -732,7 +776,7 @@ cmd_resume() {
   install_role_skills "${clone}"
   feature="$(read_meta "${project_root}" "${slug}" "feature")"
   if [[ -z "${feature}" ]]; then
-    feature="$(sed -n 's/^Feature: //p' "${clone}/.herd/tasks/design.md" 2>/dev/null | head -1)"
+    feature="$(sed -n 's/^Feature: //p' "${clone}/$(task_rel "${clone}" design)" 2>/dev/null | head -1)"
   fi
   [[ -n "${feature}" ]] || die "cannot tell the feature for ${slug}"
 
@@ -777,22 +821,23 @@ cmd_resume() {
   v_name="$(read_meta "${project_root}" "${slug}" "agent-verifier")"
   case "${stage}" in
     design)
-      prompt_role "${project_root}" "${slug}" designer ".herd/tasks/design.md"
+      prompt_role "${project_root}" "${slug}" designer "$(task_rel "${clone}" design)"
       wait_for_file "${project_root}" "${slug}" "designer" "${clone}/${design_path}"
       round=1; stage="prompt"
       ;;
     built)
       # Prompted, no report yet. An idle programmer stopped early: prompt again.
       if [[ "$(herdr_agent_status_of "${p_name}")" == "idle" ]]; then
-        local task=".herd/tasks/build-${round}.md"
-        (( round > 1 )) && task=".herd/tasks/fix-${round}.md"
+        local task
+        task="$(task_rel "${clone}" "build-${round}")"
+        (( round > 1 )) && task="$(task_rel "${clone}" "fix-${round}")"
         prompt_role "${project_root}" "${slug}" programmer "${task}"
       fi
       stage="wait"
       ;;
     verified)
       if [[ "$(herdr_agent_status_of "${v_name}")" == "idle" ]]; then
-        prompt_role "${project_root}" "${slug}" verifier ".herd/tasks/verify-${round}.md"
+        prompt_role "${project_root}" "${slug}" verifier "$(task_rel "${clone}" "verify-${round}")"
       fi
       stage="review"
       ;;

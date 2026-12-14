@@ -105,7 +105,7 @@ The examples use `/home/user/dev`. Set `WORKSPACE_ROOT` in `team.conf` for anoth
 5. Progress is files under `.herd/`, never parsed from `agent read`.
 6. On `VERDICT: PASS` + `CERTAINTY: 100`, the script approves and merges the PR.
 7. `VERDICT: PASS` with `CERTAINTY: HUMAN` sets status `blocked:human-review`, and the verifier pane shows the PR URL.
-8. `VERDICT: FAIL` goes straight back to the programmer as `.herd/tasks/fix-<round+1>.md`, then another review. The loop runs until the verifier passes. `MAX_ROUNDS=0` (the default) means no cap. Each review is also posted as a PR comment. Human change requests on the PR go back the same way.
+8. `VERDICT: FAIL` goes straight back to the programmer as `.herd/tasks/<timestamp>-fix-<round+1>.md`, then another review. The loop runs until the verifier passes. `MAX_ROUNDS=0` (the default) means no cap. Each review is also posted as a PR comment. Human change requests on the PR go back the same way.
 9. Dependent features wait until the dependency is on `main`, rebase, and continue.
 
 ## Agent architecture
@@ -119,7 +119,7 @@ sequenceDiagram
   participant Coord as Coordinator
   participant Plan as planJson
   User->>Script: coordinate goal
-  Script->>Coord: one line, read .herd/tasks/coordinate.md
+  Script->>Coord: one line, read .herd/tasks/TIMESTAMP-coordinate.md
   Coord->>Plan: nodes, descriptions, depends_on
   Coord->>User: plan.md
   User->>Plan: plan.approved
@@ -139,13 +139,13 @@ sequenceDiagram
   Script->>Git: clone into /mnt/data/tmp, branch feat/slug from main
   Script->>Herdr: workspace create and two pane splits
   Script->>Herdr: agent start designer, programmer, verifier
-  Script->>Designer: read .herd/tasks/design.md
+  Script->>Designer: read .herd/tasks/TIMESTAMP-design.md
   Designer->>Git: commit docs/design/slug.md only
-  Script->>Programmer: read .herd/tasks/build-N.md
+  Script->>Programmer: read .herd/tasks/TIMESTAMP-build-N.md
   Programmer->>Git: commit the implementation
   Programmer->>Script: .herd/build-N.md
   Script->>Git: adversarial test tree must be unchanged
-  Script->>Verifier: read .herd/tasks/verify-N.md
+  Script->>Verifier: read .herd/tasks/TIMESTAMP-verify-N.md
   Verifier->>Git: commit failing tests under tests/adversarial only
   Verifier->>Script: reviews/round-N.md first line VERDICT
 ```
@@ -192,6 +192,8 @@ sequenceDiagram
 ```
 
 ## File handoffs
+
+Task files ht writes for the agents are `.herd/tasks/<timestamp>-<name>.md`, with a UTC timestamp such as `20261214T160130Z-fix-3.md`, so `ls .herd/tasks` lists them in the order the work happened. Below, `tasks/fix-N.md` means the newest such file for that name. Runs started before this convention keep their unprefixed task files, and resume still reads them. The files the agents write (`.herd/build-N.md`, `reviews/round-N.md`, `rulings/*.md`) keep plain names.
 
 | Stage | Expected file |
 | --- | --- |
@@ -256,8 +258,8 @@ If all three agents are gone (herdr restarted, host rebooted), resume starts the
 
 The programmer and the verifier cannot change the design. A design that is wrong or impossible (say, a kernel option the architecture forces on) would otherwise loop forever or be hacked around. Two things send a point back to the designer:
 
-- **Design questions.** The programmer writes `DESIGN-QUESTION: <section>: <why>. Proposal: <instead>` lines in `.herd/build-<n>.md` instead of working around the design. Before the verifier runs, ht prompts the designer with `.herd/tasks/rule-build-<n>.md`.
-- **Stuck tests.** An adversarial test cited (`::test_name`) in `STUCK_ROUNDS` consecutive reviews (default 2) goes to the designer with `.herd/tasks/rule-review-<n>.md`. If the same test is still failing `STUCK_ROUNDS - 1` rounds after that ruling, the run stops as `failed:stuck` and lists the tests in `.herd/runs/<slug>/stuck-tests`.
+- **Design questions.** The programmer writes `DESIGN-QUESTION: <section>: <why>. Proposal: <instead>` lines in `.herd/build-<n>.md` instead of working around the design. Before the verifier runs, ht prompts the designer with `.herd/tasks/<timestamp>-rule-build-<n>.md`.
+- **Stuck tests.** An adversarial test cited (`::test_name`) in `STUCK_ROUNDS` consecutive reviews (default 2) goes to the designer with `.herd/tasks/<timestamp>-rule-review-<n>.md`. If the same test is still failing `STUCK_ROUNDS - 1` rounds after that ruling, the run stops as `failed:stuck` and lists the tests in `.herd/runs/<slug>/stuck-tests`.
 
 The designer rules `CHANGE` (edits and commits the design) or `KEEP` (says what the programmer must do) in `.herd/rulings/<build|review>-<n>.md`, ending with `RULINGS: DONE`. ht posts the ruling on the PR. The verifier's next task names the ruling and the previous review; the verifier updates its own tests to the changed design. The next fix task names the ruling too.
 

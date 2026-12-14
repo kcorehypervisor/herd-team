@@ -401,7 +401,7 @@ test_resume_after_driver_stops() {
   fi
   local clone
   clone="$(cat "${proj}/.herd/runs/resume-me/clone")"
-  [[ ! -f "${clone}/.herd/tasks/fix-2.md" ]] || fail "no fix task before resume"
+  [[ -z "$(task_file "${clone}" fix-2)" ]] || fail "no fix task before resume"
   # As if PR and review 1 came from outside ht: no URL known, nothing posted.
   rm -f "${proj}/.herd/runs/resume-me/pr-url" "${proj}/.herd/runs/resume-me/commented-1" \
     "${HERD_FAKE_GH_STATE}/comments.log"
@@ -433,6 +433,15 @@ test_resume_point() {
   assert_eq "$(resume_point "${c}" docs/design/x.md)" "1 review" "reviewed"
   : >"${c}/.herd/tasks/fix-2.md"
   assert_eq "$(resume_point "${c}" docs/design/x.md)" "2 built" "fix prompted"
+  # Timestamped task files (the current convention) read the same way.
+  : >"${c}/.herd/tasks/20261214T000001Z-verify-2.md"
+  assert_eq "$(resume_point "${c}" docs/design/x.md)" "2 verified" "stamped verify task"
+  : >"${c}/.herd/tasks/20261214T000002Z-fix-3.md"
+  assert_eq "$(resume_point "${c}" docs/design/x.md)" "3 built" "stamped fix task"
+  assert_eq "$(task_rel "${c}" fix-3)" ".herd/tasks/20261214T000002Z-fix-3.md" "task_rel finds stamped"
+  assert_eq "$(task_rel "${c}" fix-2)" ".herd/tasks/fix-2.md" "task_rel finds legacy"
+  : >"${c}/.herd/tasks/20261214T000003Z-rule-build-3.md"
+  assert_eq "$(task_rel "${c}" build-3)" "" "rule-build-3 is not build-3"
   pass "resume point from files"
 }
 
@@ -446,7 +455,7 @@ test_idle_agent_is_nudged() {
   assert_eq "$(cat "${proj}/.herd/runs/sleepy-coder/status")" "merged" "nudged run merges"
   grep -q 'programmer idle without build-1.md; nudge 1/3' "${proj}/.herd/runs/sleepy-coder/log/events.log" \
     || fail "idle programmer was not nudged"
-  grep -q 'You stopped before finishing .herd/tasks/build-1.md' "${HERD_FAKE_STATE}/prompts.log" \
+  grep -qE 'You stopped before finishing \.herd/tasks/[0-9]+T[0-9]+Z-build-1\.md' "${HERD_FAKE_STATE}/prompts.log" \
     || fail "nudge should name the task"
   pass "idle agent without its handoff file is nudged"
 }
@@ -504,7 +513,7 @@ test_resume_all_restarts_dead_drivers() {
   done
   assert_eq "$(cat "${runs}/status")" "merged" "watchdog-resumed run merges"
   grep -q 'watchdog: driver gone' "${runs}/log/events.log" || fail "watchdog event"
-  grep -rq 'echo kept-test-cmd' "$(cat "${runs}/clone")/.herd/tasks/fix-2.md" || fail "resume should reuse the kept TEST_CMD"
+  grep -q 'echo kept-test-cmd' "$(task_file "$(cat "${runs}/clone")" fix-2)" || fail "resume should reuse the kept TEST_CMD"
   pass "resume --all restarts unfinished runs with dead drivers"
 }
 
@@ -538,10 +547,10 @@ test_design_question_goes_to_designer() {
   clone="$(cat "${proj}/.herd/runs/ask-the-designer/clone")"
   assert_eq "$(cat "${proj}/.herd/runs/ask-the-designer/status")" "merged" "ruled run merges"
   grep -q 'ruled build-1' "${HERD_FAKE_STATE}/rulings.log" || fail "designer was not asked to rule"
-  grep -q 'DESIGN-QUESTION: 2.4' "${clone}/.herd/tasks/rule-build-1.md" || fail "ruling task carries the question"
+  grep -q 'DESIGN-QUESTION: 2.4' "$(task_file "${clone}" rule-build-1)" || fail "ruling task carries the question"
   [[ -f "${clone}/.herd/skills/programmer/SKILL.md" ]] || fail "role skills copied into the clone"
-  grep -q '.herd/skills/adversarial-verifier/SKILL.md' "${clone}/.herd/tasks/verify-1.md" || fail "task names its skill path"
-  grep -q 'Design rulings this round: .herd/rulings/build-1.md' "${clone}/.herd/tasks/verify-1.md" || fail "verifier gets the ruling"
+  grep -q '.herd/skills/adversarial-verifier/SKILL.md' "$(task_file "${clone}" verify-1)" || fail "task names its skill path"
+  grep -q 'Design rulings this round: .herd/rulings/build-1.md' "$(task_file "${clone}" verify-1)" || fail "verifier gets the ruling"
   grep -q 'designer ruling (build, round 1)' "${HERD_FAKE_GH_STATE}/commands.log" 2>/dev/null \
     || grep -q 'designer ruling' "${proj}/.herd/runs/ask-the-designer/log/events.log" || fail "ruling posted"
   pass "DESIGN-QUESTION goes to the designer before the verifier"
@@ -558,9 +567,9 @@ test_stuck_test_goes_to_designer() {
   clone="$(cat "${proj}/.herd/runs/stuck-once/clone")"
   assert_eq "$(cat "${proj}/.herd/runs/stuck-once/status")" "merged" "stuck run merges after ruling"
   grep -q 'ruled review-2' "${HERD_FAKE_STATE}/rulings.log" || fail "stuck test should go to the designer after 2 reviews"
-  grep -q 'test_never' "${clone}/.herd/tasks/rule-review-2.md" || fail "ruling task names the stuck test"
+  grep -q 'test_never' "$(task_file "${clone}" rule-review-2)" || fail "ruling task names the stuck test"
   grep -q 'Design rulings to follow (they override the review where they differ): .herd/rulings/review-2.md' \
-    "${clone}/.herd/tasks/fix-3.md" || fail "fix round gets the ruling"
+    "$(task_file "${clone}" fix-3)" || fail "fix round gets the ruling"
   grep -q 'p-stuck-once /new' "${HERD_FAKE_STATE}/sessions.log" || fail "programmer gets a fresh session each round"
   pass "a test stuck for STUCK_ROUNDS reviews goes to the designer"
 }
@@ -578,6 +587,28 @@ test_stuck_after_ruling_stops() {
   grep -q 'test_never' "${proj}/.herd/runs/stuck-forever/stuck-tests" || fail "stuck tests recorded"
   assert_eq "$(grep -c ruled "${HERD_FAKE_STATE}/rulings.log")" "1" "designer asked once"
   pass "a test still stuck after the ruling needs a person"
+}
+
+# Newest task file for a name, e.g. task_file "$clone" fix-2.
+task_file() {
+  ls "$1"/.herd/tasks/[0-9]*Z-"$2".md 2>/dev/null | tail -1
+}
+
+test_task_files_are_timestamped() {
+  setup_path
+  export HERD_FAKE_SCENARIO=fail-then-pass
+  local proj clone f
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && "${HT}" feature "stamped tasks")
+  clone="$(cat "${proj}/.herd/runs/stamped-tasks/clone")"
+  for f in design build-1 verify-1 fix-2 verify-2; do
+    [[ -n "$(task_file "${clone}" "${f}")" ]] || fail "no timestamped task for ${f}"
+  done
+  [[ ! -e "${clone}/.herd/tasks/fix-2.md" ]] || fail "unprefixed task file written"
+  grep -qE 'Read and follow \.herd/tasks/[0-9]{8}T[0-9]{6}Z-fix-2\.md' "${HERD_FAKE_STATE}/prompts.log" \
+    || fail "prompt names the timestamped task"
+  pass "task files are .herd/tasks/<timestamp>-<name>.md"
 }
 
 main() {
@@ -606,6 +637,7 @@ main() {
   test_design_question_goes_to_designer
   test_stuck_test_goes_to_designer
   test_stuck_after_ruling_stops
+  test_task_files_are_timestamped
   test_certainty_human
   test_changes_requested
   test_import_local_bare

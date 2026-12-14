@@ -54,7 +54,7 @@ consult_designer() {
   local workspace_rules="$6" kind="$7" round="$8" reason="$9" questions="${10}"
   local rel task_rel
   rel="$(rulings_rel "${kind}" "${round}")"
-  task_rel=".herd/tasks/rule-${kind}-${round}.md"
+  task_rel="$(task_rel "${clone}" "rule-${kind}-${round}")"
   if [[ -f "${clone}/${rel}" ]] && grep -qx 'RULINGS: DONE' "${clone}/${rel}"; then
     post_pr_note "${clone}" "${project_root}" "${slug}" "${clone}/${rel}" \
       "herd-team designer ruling (${kind}, round ${round})" "commented-ruling-${kind}-${round}"
@@ -63,10 +63,10 @@ consult_designer() {
   mkdir -p "${clone}/.herd/rulings"
   local d_name
   d_name="$(read_meta "${project_root}" "${slug}" "agent-designer")"
-  if [[ ! -f "${clone}/${task_rel}" || "$(herdr_agent_status_of "${d_name}")" == "idle" ]]; then
+  if [[ -z "${task_rel}" || "$(herdr_agent_status_of "${d_name}")" == "idle" ]]; then
     local review=".herd/reviews/round-${round}.md"
     [[ -f "${clone}/${review}" ]] || review=".herd/reviews/round-$((round - 1)).md"
-    render_template "${HERD_TEAM_PROMPTS}/rule.md" "${clone}/${task_rel}" \
+    task_rel="$(render_task "${clone}" "rule-${kind}-${round}" "${HERD_TEAM_PROMPTS}/rule.md" \
       FEATURE "${feature}" \
       SLUG "${slug}" \
       DESIGN "${design_path}" \
@@ -77,7 +77,7 @@ consult_designer() {
       QUESTIONS "${questions}" \
       ADV_DIR "${ADV_TEST_DIR}" \
       RULINGS_FILE "${rel}" \
-      WORKSPACE_AGENTS "${workspace_rules}"
+      WORKSPACE_AGENTS "${workspace_rules}")"
     set_status "${project_root}" "${slug}" "ruling:${kind}-${round}"
     prompt_role "${project_root}" "${slug}" designer "${task_rel}"
     append_log "${project_root}" "${slug}" "round ${round}: designer asked to rule (${reason})"

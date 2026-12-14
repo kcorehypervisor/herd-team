@@ -118,8 +118,9 @@ case "${1:-}" in
             *design.md*)
               slug="$(basename "$(dirname "$(dirname "${clone}")")" 2>/dev/null || true)"
               # slug from feat branch or from docs path in task
-              if [[ -f "${clone}/.herd/tasks/design.md" ]]; then
-                slug="$(sed -n 's/^Slug: //p' "${clone}/.herd/tasks/design.md" | head -1)"
+              task="$(ls "${clone}"/.herd/tasks/*design.md 2>/dev/null | tail -1)"
+              if [[ -n "${task}" ]]; then
+                slug="$(sed -n 's/^Slug: //p' "${task}" | head -1)"
               fi
               mkdir -p "${clone}/docs/design"
               printf '# Design for %s\n\nGoals: demo\n' "${slug}" >"${clone}/docs/design/${slug}.md"
@@ -163,6 +164,7 @@ case "${1:-}" in
             *verify-*.md*)
               round="$(printf '%s' "${text}" | sed -n 's/.*verify-\([0-9]\+\).*/\1/p')"
               [[ -n "${round}" ]] || round=1
+              vtask="$(ls "${clone}"/.herd/tasks/*verify-"${round}".md 2>/dev/null | tail -1)"
               mkdir -p "${clone}/.herd/reviews" "${clone}/tests/adversarial"
               case "${scenario}" in
                 fail-then-pass|forget-comments)
@@ -176,7 +178,7 @@ case "${1:-}" in
                   fi
                   ;;
                 design-question)
-                  if grep -q 'rulings/build-1.md' "${clone}/.herd/tasks/verify-${round}.md"; then
+                  if grep -q 'rulings/build-1.md' "${vtask}"; then
                     printf 'VERDICT: PASS\nCERTAINTY: 100\nok per ruling\n' >"${clone}/.herd/reviews/round-${round}.md"
                   else
                     printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nno ruling\n' >"${clone}/.herd/reviews/round-${round}.md"
@@ -198,8 +200,8 @@ case "${1:-}" in
                 human)
                   printf 'VERDICT: PASS\nCERTAINTY: HUMAN\nneeds eyes\n' >"${clone}/.herd/reviews/round-${round}.md"
                   # leave PR url as last line of a fake readback file
-                  if [[ -f "${clone}/.herd/tasks/verify-${round}.md" ]]; then
-                    url="$(sed -n 's/^Pull request: //p' "${clone}/.herd/tasks/verify-${round}.md" | head -1)"
+                  if [[ -f "${vtask}" ]]; then
+                    url="$(sed -n 's/^Pull request: //p' "${vtask}" | head -1)"
                     printf '%s\n' "${url}" >>"${clone}/.herd/reviews/round-${round}.md"
                   fi
                   ;;
