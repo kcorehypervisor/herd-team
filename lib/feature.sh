@@ -149,7 +149,7 @@ open_or_update_pr() {
   fi
 
   local existing
-  existing="$(cd "${clone}" && gh pr list --head "feat/${slug}" --json url --jq '.[0].url' 2>/dev/null || true)"
+  existing="$(cd "${clone}" && gh pr list --head "feat/${slug}" --json url --jq '.[0].url // empty' 2>/dev/null || true)"
   if [[ -n "${existing}" ]]; then
     set_pr_url "${project_root}" "${slug}" "${existing}"
     printf '%s\n' "${existing}"
@@ -379,17 +379,44 @@ wait_for_line() {
   done
 }
 
-# Post a round's verdict on the PR so a person can follow the loop there.
-# Best effort: a missing PR or gh failure never stops the run.
-post_review_comment() {
-  local clone="$1"
-  local url="$2"
-  local review="$3"
-  local round="$4"
-  [[ -n "${url}" && "${OPEN_PR}" == "1" ]] || return 0
-  local body
-  body="$(printf 'herd-team round %s review\n\n%s\n' "${round}" "$(cat "${review}")")"
-  (cd "${clone}" && gh pr comment "${url}" --body "${body}" >/dev/null 2>&1) || true
+# Find the PR for feat/<slug>, even one opened outside ht, and remember it.
+resolve_pr_url() {
+  local clone="$1" project_root="$2" slug="$3"
+  local url
+  url="$(get_pr_url "${project_root}" "${slug}")"
+  if [[ -z "${url}" ]]; then
+    url="$(cd "${clone}" && gh pr list --head "feat/${slug}" --state all --json url --jq '.[0].url // empty' 2>/dev/null || true)"
+    [[ -z "${url}" ]] || set_pr_url "${project_root}" "${slug}" "${url}"
+  fi
+  printf '%s
+' "${url}"
+}
+
+# Post every verifier review not yet on the PR, oldest first, so a person
+# can follow the loop there. A commented-<round> marker stops repeats across
+# resumes. Best effort: a missing PR or a gh failure is logged, never fatal.
+post_review_comments() {
+  local clone="$1" project_root="$2" slug="$3" upto="$4"
+  [[ "${OPEN_PR}" == "1" ]] || return 0
+  local url
+  url="$(resolve_pr_url "${clone}" "${project_root}" "${slug}")"
+  if [[ -z "${url}" ]]; then
+    append_log "${project_root}" "${slug}" "no PR for feat/${slug} yet; review comments wait"
+    return 0
+  fi
+  local r review body
+  for (( r = 1; r <= upto; r++ )); do
+    review="${clone}/.herd/reviews/round-${r}.md"
+    [[ -f "${review}" ]] || continue
+    [[ -z "$(read_meta "${project_root}" "${slug}" "commented-${r}")" ]] || continue
+    body="$(printf '### herd-team round %s review\n\n%s\n' "${r}" "$(cat "${review}")")"
+    if (cd "${clone}" && gh pr comment "${url}" --body "${body}" >/dev/null 2>&1); then
+      write_meta "${project_root}" "${slug}" "commented-${r}" "${url}"
+      append_log "${project_root}" "${slug}" "round ${r}: review posted to ${url}"
+    else
+      append_log "${project_root}" "${slug}" "round ${r}: posting review to ${url} failed"
+    fi
+  done
 }
 
 render_fix_task() {
@@ -477,6 +504,7 @@ feature_rounds() {
         GIT_TERMINAL_PROMPT=0 git -C "${clone}" push origin "HEAD:feat/${slug}" >/dev/null 2>&1 \
           || append_log "${project_root}" "${slug}" "push feat/${slug} failed; verifier still runs"
       fi
+      post_review_comments "${clone}" "${project_root}" "${slug}" $((round - 1))
       pr_url="$(get_pr_url "${project_root}" "${slug}")"
       render_template "${HERD_TEAM_PROMPTS}/verifier.md" "${clone}/.herd/tasks/verify-${round}.md" \
         FEATURE "${feature}" \
@@ -503,7 +531,8 @@ feature_rounds() {
     verdict="$(read_verdict "${review}")"
     certainty="$(read_certainty "${review}")"
     append_log "${project_root}" "${slug}" "round ${round}: ${verdict} ${certainty}"
-    post_review_comment "${clone}" "${pr_url}" "${review}" "${round}"
+    post_review_comments "${clone}" "${project_root}" "${slug}" "${round}"
+    pr_url="$(get_pr_url "${project_root}" "${slug}")"
 
     if [[ "${verdict}" == "VERDICT: PASS" ]]; then
       open_or_update_pr "${clone}" "${project_root}" "${slug}" "${feature}" "${review}" >/dev/null || true

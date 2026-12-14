@@ -44,9 +44,9 @@ case "${1:-}" in
         ;;
       list)
         if [[ -f "${STATE_DIR}/pr-url" ]]; then
-          jq -n --arg url "$(cat "${STATE_DIR}/pr-url")" '[{url:$url}]'
+          apply_jq_if_requested "$(jq -cn --arg url "$(cat "${STATE_DIR}/pr-url")" '[{url:$url}]')" "$@"
         else
-          echo '[]'
+          apply_jq_if_requested '[]' "$@"
         fi
         ;;
       view)
@@ -59,7 +59,7 @@ case "${1:-}" in
         echo "MERGED" >"${STATE_DIR}/pr-state"
         ;;
       comment)
-        echo "comment" >>"${STATE_DIR}/comments.log"
+        echo "comment ${3:-}" >>"${STATE_DIR}/comments.log"
         ;;
       *)
         echo "fake gh pr: $*" >&2

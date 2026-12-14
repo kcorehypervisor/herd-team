@@ -402,10 +402,14 @@ test_resume_after_driver_stops() {
   local clone
   clone="$(cat "${proj}/.herd/runs/resume-me/clone")"
   [[ ! -f "${clone}/.herd/tasks/fix-2.md" ]] || fail "no fix task before resume"
+  # As if PR and review 1 came from outside ht: no URL known, nothing posted.
+  rm -f "${proj}/.herd/runs/resume-me/pr-url" "${proj}/.herd/runs/resume-me/commented-1" \
+    "${HERD_FAKE_GH_STATE}/comments.log"
   (cd "${proj}" && BLOCK_WAIT=10 MAX_ROUNDS=0 "${HT}" resume resume-me)
   assert_eq "$(cat "${proj}/.herd/runs/resume-me/status")" "merged" "resumed run merges"
   grep -q 'fix-2.md' "${HERD_FAKE_STATE}/prompts.log" || fail "resume should prompt fix-2.md"
   grep -q 'resume at round 1 stage review' "${proj}/.herd/runs/resume-me/log/events.log" || fail "resume point"
+  assert_eq "$(grep -c 'pull/1' "${HERD_FAKE_GH_STATE}/comments.log")" "2" "resume backfills review 1 and posts review 2 once each"
   pass "resume continues from the last review"
 }
 
