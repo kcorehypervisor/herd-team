@@ -3,9 +3,12 @@
 
 herd_team_set_defaults() {
   BASE_BRANCH="${BASE_BRANCH:-main}"
-  MAX_ROUNDS="${MAX_ROUNDS:-3}"
+  # 0 = no cap: a FAIL always goes back to the programmer until the verifier passes.
+  MAX_ROUNDS="${MAX_ROUNDS:-0}"
   MAX_PARALLEL="${MAX_PARALLEL:-0}"
-  BLOCK_WAIT="${BLOCK_WAIT:-300}"
+  # 0 waits until the handoff file exists. A short wait kills the driver
+  # while a programmer is still working, and the verifier is never prompted.
+  BLOCK_WAIT="${BLOCK_WAIT:-0}"
   OPEN_PR="${OPEN_PR:-1}"
   DESIGN_APPROVAL="${DESIGN_APPROVAL:-0}"
   ADV_TEST_DIR="${ADV_TEST_DIR:-tests/adversarial}"
@@ -62,6 +65,7 @@ load_config() {
   local env_human_poll="${HUMAN_REVIEW_POLL_INTERVAL-}"
   local env_merge_poll="${MERGE_POLL_INTERVAL-}"
   local env_design_approval="${DESIGN_APPROVAL-}"
+  local env_test_cmd="${TEST_CMD-}"
 
   herd_team_set_defaults
   load_conf_file "${HERD_TEAM_ROOT}/team.conf"
@@ -76,6 +80,7 @@ load_config() {
   [[ -n "${env_human_poll}" ]] && HUMAN_REVIEW_POLL_INTERVAL="${env_human_poll}"
   [[ -n "${env_merge_poll}" ]] && MERGE_POLL_INTERVAL="${env_merge_poll}"
   [[ -n "${env_design_approval}" ]] && DESIGN_APPROVAL="${env_design_approval}"
+  [[ -n "${env_test_cmd}" ]] && TEST_CMD="${env_test_cmd}"
 
   if [[ "${PROGRAMMER_KIND}" == "${VERIFIER_KIND}" && "${PROGRAMMER_MODEL}" == "${VERIFIER_MODEL}" && "${PROGRAMMER_ARGS}" == "${VERIFIER_ARGS}" ]]; then
     die "programmer and verifier must differ (kind/model/args)"

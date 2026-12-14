@@ -36,6 +36,7 @@ Usage:
   ht ws <new|adopt|sync|open|list|status> ...
   ht project <new|import|adopt|upgrade> ...
   ht feature "<description>" [--branch name]
+  ht resume <slug> [--detach]
   ht coordinate "<goal>"
   ht status
   ht clean <slug>
@@ -69,6 +70,7 @@ main() {
     ws) cmd_ws "$@" ;;
     project) cmd_project "$@" ;;
     feature) cmd_feature "$@" ;;
+    resume) cmd_resume "$@" ;;
     coordinate) cmd_coordinate "$@" ;;
     status) cmd_status "$@" ;;
     clean) cmd_clean "$@" ;;

@@ -358,6 +358,80 @@ test_shellcheck() {
   fi
 }
 
+test_feature_unlimited_rounds_default() {
+  setup_path
+  # shellcheck disable=SC1091
+  ( unset MAX_ROUNDS; source "${ROOT}/lib/common.sh"; source "${ROOT}/lib/config.sh"; load_config ""; assert_eq "${MAX_ROUNDS}" "0" "MAX_ROUNDS default" )
+  pass "MAX_ROUNDS defaults to no cap"
+}
+
+test_fail_posts_review_and_fix_round() {
+  setup_path
+  export HERD_FAKE_SCENARIO=fail-then-pass
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && BLOCK_WAIT=10 "${HT}" feature "post reviews")
+  grep -q 'fix-2.md' "${HERD_FAKE_STATE}/prompts.log" || fail "FAIL should prompt the programmer with fix-2.md"
+  assert_eq "$(wc -l <"${HERD_FAKE_GH_STATE}/comments.log" | tr -d ' ')" "2" "one PR comment per review"
+  pass "fail goes back to programmer and reviews are posted"
+}
+
+test_missing_comments_line_reminds() {
+  setup_path
+  export HERD_FAKE_SCENARIO=forget-comments
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && BLOCK_WAIT=10 "${HT}" feature "forget comments")
+  assert_eq "$(cat "${proj}/.herd/runs/forget-comments/status")" "merged" "reminded run merges"
+  grep -q 'reminded 2' "${HERD_FAKE_STATE}/reminders.log" || fail "programmer was not reminded"
+  pass "missing COMMENTS line sends the programmer back"
+}
+
+test_resume_after_driver_stops() {
+  setup_path
+  export HERD_FAKE_SCENARIO=fail-then-pass
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  # The driver stops after the round-1 FAIL, as a killed ht would.
+  if (cd "${proj}" && BLOCK_WAIT=10 MAX_ROUNDS=1 "${HT}" feature "resume me"); then
+    fail "round-1 FAIL with MAX_ROUNDS=1 should stop"
+  fi
+  local clone
+  clone="$(cat "${proj}/.herd/runs/resume-me/clone")"
+  [[ ! -f "${clone}/.herd/tasks/fix-2.md" ]] || fail "no fix task before resume"
+  (cd "${proj}" && BLOCK_WAIT=10 MAX_ROUNDS=0 "${HT}" resume resume-me)
+  assert_eq "$(cat "${proj}/.herd/runs/resume-me/status")" "merged" "resumed run merges"
+  grep -q 'fix-2.md' "${HERD_FAKE_STATE}/prompts.log" || fail "resume should prompt fix-2.md"
+  grep -q 'resume at round 1 stage review' "${proj}/.herd/runs/resume-me/log/events.log" || fail "resume point"
+  pass "resume continues from the last review"
+}
+
+test_resume_point() {
+  setup_path
+  # shellcheck disable=SC1091
+  source "${ROOT}/lib/feature.sh"
+  local c
+  c="$(mktemp -d)"
+  mkdir -p "${c}/.herd/tasks" "${c}/.herd/reviews" "${c}/docs/design"
+  assert_eq "$(resume_point "${c}" docs/design/x.md)" "0 design" "no design"
+  : >"${c}/docs/design/x.md"
+  assert_eq "$(resume_point "${c}" docs/design/x.md)" "1 prompt" "design only"
+  : >"${c}/.herd/tasks/build-1.md"
+  assert_eq "$(resume_point "${c}" docs/design/x.md)" "1 built" "prompted"
+  : >"${c}/.herd/build-1.md"
+  assert_eq "$(resume_point "${c}" docs/design/x.md)" "1 verify" "built"
+  : >"${c}/.herd/tasks/verify-1.md"
+  assert_eq "$(resume_point "${c}" docs/design/x.md)" "1 verified" "verifier prompted"
+  : >"${c}/.herd/reviews/round-1.md"
+  assert_eq "$(resume_point "${c}" docs/design/x.md)" "1 review" "reviewed"
+  : >"${c}/.herd/tasks/fix-2.md"
+  assert_eq "$(resume_point "${c}" docs/design/x.md)" "2 built" "fix prompted"
+  pass "resume point from files"
+}
+
 main() {
   test_render_special_chars
   test_ws_new_idempotent
@@ -372,6 +446,11 @@ main() {
   test_feature_never_pass
   test_feature_blocked
   test_feature_tamper
+  test_feature_unlimited_rounds_default
+  test_fail_posts_review_and_fix_round
+  test_missing_comments_line_reminds
+  test_resume_after_driver_stops
+  test_resume_point
   test_certainty_human
   test_changes_requested
   test_import_local_bare

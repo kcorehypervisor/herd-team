@@ -27,6 +27,19 @@ trust_claude_dir() {
   fi
 }
 
+# git clone of a local checkout sets origin to that checkout. Push and gh
+# then never see GitHub. Point the clone's origin at the project's remote.
+retarget_clone_origin() {
+  local project_root="$1"
+  local clone="$2"
+  local upstream current
+  upstream="$(git -C "${project_root}" remote get-url origin 2>/dev/null || true)"
+  current="$(git -C "${clone}" remote get-url origin 2>/dev/null || true)"
+  if [[ -n "${upstream}" && "${upstream}" != "${current}" && "${upstream}" != "${project_root}" ]]; then
+    git -C "${clone}" remote set-url origin "${upstream}"
+  fi
+}
+
 prepare_feature_clone() {
   local project_root="$1"
   local slug="$2"
@@ -36,6 +49,8 @@ prepare_feature_clone() {
   mkdir -p "$(dirname "${clone}")"
 
   if [[ -d "${clone}/.git" ]]; then
+    # Retarget before fetch. An older clone's origin is the local checkout.
+    retarget_clone_origin "${project_root}" "${clone}"
     git -C "${clone}" fetch origin "${BASE_BRANCH}" >/dev/null 2>&1
     if ! git -C "${clone}" rebase "origin/${BASE_BRANCH}" >/dev/null 2>&1; then
       git -C "${clone}" rebase --abort >/dev/null 2>&1 || true
@@ -61,6 +76,8 @@ prepare_feature_clone() {
       || die "checkout feat/${slug} failed"
   fi
 
+  retarget_clone_origin "${project_root}" "${clone}"
+
   # Ensure .herd is excluded in the clone working tree
   mkdir -p "${clone}/.herd/tasks" "${clone}/.herd/reviews" "${clone}/.herd/opencode" "${clone}/docs/design" "${clone}/${ADV_TEST_DIR}"
   if [[ -d "${clone}/.git" ]]; then
@@ -82,7 +99,7 @@ wait_for_file() {
   local waited=0
   while [[ ! -f "${file}" ]]; do
     set_status "${project_root}" "${slug}" "blocked:${agent}"
-    if (( waited >= timeout_s )); then
+    if [[ "${timeout_s}" != "0" ]] && (( waited >= timeout_s )); then
       set_status "${project_root}" "${slug}" "failed:blocked:${agent}"
       die "expected file missing after block wait: ${file}"
     fi
@@ -126,10 +143,13 @@ open_or_update_pr() {
   local slug="$3"
   local feature="$4"
   local review="${5:-}"
-  git -C "${clone}" push -u origin "HEAD:feat/${slug}" 2>/dev/null || git -C "${clone}" push -u origin "feat/${slug}"
+  if ! GIT_TERMINAL_PROMPT=0 git -C "${clone}" push -u origin "HEAD:feat/${slug}" >/dev/null 2>&1; then
+    append_log "${project_root}" "${slug}" "push feat/${slug} failed; verifier still runs"
+    return 0
+  fi
 
   local existing
-  existing="$(gh pr list --head "feat/${slug}" --json url --jq '.[0].url' 2>/dev/null || true)"
+  existing="$(cd "${clone}" && gh pr list --head "feat/${slug}" --json url --jq '.[0].url' 2>/dev/null || true)"
   if [[ -n "${existing}" ]]; then
     set_pr_url "${project_root}" "${slug}" "${existing}"
     printf '%s\n' "${existing}"
@@ -148,7 +168,7 @@ open_or_update_pr() {
     body="$(cat "${review}")"
   fi
   local url
-  url="$(gh pr create --base "${BASE_BRANCH}" --head "feat/${slug}" --title "feat: ${slug}" --body "${body}")"
+  url="$(cd "${clone}" && gh pr create --base "${BASE_BRANCH}" --head "feat/${slug}" --title "feat: ${slug}" --body "${body}")"
   set_pr_url "${project_root}" "${slug}" "${url}"
   printf '%s\n' "${url}"
 }
@@ -279,6 +299,7 @@ run_feature_pipeline() {
   PROJECT_ROOT_FOR_RUN="${project_root}"
   set_status "${project_root}" "${slug}" "running"
   append_log "${project_root}" "${slug}" "start feature: ${feature}"
+  write_meta "${project_root}" "${slug}" "feature" "${feature}"
 
   local workspace_root workspace_agents=""
   if workspace_root="$(find_workspace_root "${project_root}")"; then
@@ -327,69 +348,162 @@ run_feature_pipeline() {
     wait_for_file "${project_root}" "${slug}" "design-approval" "$(run_dir "${project_root}" "${slug}")/design.approved" "${BLOCK_WAIT}"
   fi
 
-  # Ensure design also exists in project tracking copy path under clone only (agents work in clone)
-  local round=1
-  local pr_url=""
+  feature_rounds "${project_root}" "${clone}" "${slug}" "${feature}" "${design_path}" "${workspace_rules}" 1 prompt
+}
+
+# Wait until a handoff file contains a line. The programmer sometimes writes
+# the build report and forgets COMMENTS: FULFILLED. That is not a reason to
+# stop the run: send it back and wait for the line.
+wait_for_line() {
+  local project_root="$1"
+  local slug="$2"
+  local agent="$3"
+  local file="$4"
+  local line="$5"
+  local reminder="$6"
+  local waited=0
+  local reminded=0
+  until grep -qx "${line}" "${file}" 2>/dev/null; do
+    set_status "${project_root}" "${slug}" "blocked:${agent}"
+    if (( reminded == 0 )); then
+      append_log "${project_root}" "${slug}" "$(basename "${file}") lacks '${line}'; reminding ${agent}"
+      herdr_agent_prompt_wait "$(read_meta "${project_root}" "${slug}" "agent-${agent}")" "${reminder}" 0 || true
+      reminded=1
+    fi
+    if [[ "${BLOCK_WAIT}" != "0" ]] && (( waited >= BLOCK_WAIT )); then
+      set_status "${project_root}" "${slug}" "failed:blocked:${agent}"
+      die "${file} never got '${line}'"
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+}
+
+# Post a round's verdict on the PR so a person can follow the loop there.
+# Best effort: a missing PR or gh failure never stops the run.
+post_review_comment() {
+  local clone="$1"
+  local url="$2"
+  local review="$3"
+  local round="$4"
+  [[ -n "${url}" && "${OPEN_PR}" == "1" ]] || return 0
+  local body
+  body="$(printf 'herd-team round %s review\n\n%s\n' "${round}" "$(cat "${review}")")"
+  (cd "${clone}" && gh pr comment "${url}" --body "${body}" >/dev/null 2>&1) || true
+}
+
+render_fix_task() {
+  local clone="$1" feature="$2" slug="$3" design_path="$4" round="$5" comments="$6" workspace_rules="$7"
+  render_template "${HERD_TEAM_PROMPTS}/fix.md" "${clone}/.herd/tasks/fix-${round}.md" \
+    FEATURE "${feature}" \
+    SLUG "${slug}" \
+    DESIGN "${design_path}" \
+    ROUND "${round}" \
+    REVIEW ".herd/reviews/round-$((round - 1)).md" \
+    BASE "${BASE_BRANCH}" \
+    ADV_DIR "${ADV_TEST_DIR}" \
+    TEST_CMD "${TEST_CMD:-true}" \
+    COMMENTS "${comments}" \
+    WORKSPACE_AGENTS "${workspace_rules}"
+}
+
+# The build/verify loop. Stages, in order, for one round:
+#   prompt  write the programmer task and prompt the programmer
+#   wait    wait for .herd/build-<round>.md (and COMMENTS: FULFILLED after round 1)
+#   verify  push, write the verifier task and prompt the verifier
+#   review  wait for .herd/reviews/round-<round>.md and act on the verdict
+# A FAIL always goes back to the programmer as round+1. The loop ends only on
+# a PASS (merged or handed to a human), MAX_ROUNDS (0 = no limit), or a hard
+# error. `ht resume` re-enters at the stage the files on disk show.
+feature_rounds() {
+  local project_root="$1"
+  local clone="$2"
+  local slug="$3"
+  local feature="$4"
+  local design_path="$5"
+  local workspace_rules="$6"
+  local round="$7"
+  local stage="$8"
+  local p_name v_name pr_url
+  p_name="$(read_meta "${project_root}" "${slug}" "agent-programmer")"
+  v_name="$(read_meta "${project_root}" "${slug}" "agent-verifier")"
+  pr_url="$(get_pr_url "${project_root}" "${slug}")"
+
   while true; do
-    local pre
-    pre="$(git -C "${clone}" rev-parse HEAD)"
-
-    render_template "${HERD_TEAM_PROMPTS}/programmer.md" "${clone}/.herd/tasks/build-${round}.md" \
-      FEATURE "${feature}" \
-      SLUG "${slug}" \
-      DESIGN "${design_path}" \
-      ROUND "${round}" \
-      BASE "${BASE_BRANCH}" \
-      ADV_DIR "${ADV_TEST_DIR}" \
-      TEST_CMD "${TEST_CMD:-true}" \
-      WORKSPACE_AGENTS "${workspace_rules}"
-
-    if (( round == 1 )); then
-      prompt_agent "${p_name}" ".herd/tasks/build-${round}.md" "$(role_timeout programmer)"
-    else
-      # fix prompt already written
-      prompt_agent "${p_name}" ".herd/tasks/fix-${round}.md" "$(role_timeout programmer)"
-    fi
-    wait_for_file "${project_root}" "${slug}" "programmer" "${clone}/.herd/build-${round}.md"
-    if (( round > 1 )) && ! grep -q '^COMMENTS: FULFILLED$' "${clone}/.herd/build-${round}.md"; then
-      set_status "${project_root}" "${slug}" "failed:comments"
-      die "fix round ${round} missing COMMENTS: FULFILLED"
+    write_meta "${project_root}" "${slug}" "round" "${round}"
+    if [[ "${stage}" == "prompt" ]]; then
+      write_meta "${project_root}" "${slug}" "pre-${round}" "$(git -C "${clone}" rev-parse HEAD)"
+      if (( round == 1 )); then
+        render_template "${HERD_TEAM_PROMPTS}/programmer.md" "${clone}/.herd/tasks/build-${round}.md" \
+          FEATURE "${feature}" \
+          SLUG "${slug}" \
+          DESIGN "${design_path}" \
+          ROUND "${round}" \
+          BASE "${BASE_BRANCH}" \
+          ADV_DIR "${ADV_TEST_DIR}" \
+          TEST_CMD "${TEST_CMD:-true}" \
+          WORKSPACE_AGENTS "${workspace_rules}"
+        prompt_agent "${p_name}" ".herd/tasks/build-${round}.md" "$(role_timeout programmer)"
+      else
+        set_status "${project_root}" "${slug}" "fixing:round-${round}"
+        prompt_agent "${p_name}" ".herd/tasks/fix-${round}.md" "$(role_timeout programmer)"
+      fi
+      append_log "${project_root}" "${slug}" "round ${round}: programmer prompted"
+      stage="wait"
     fi
 
-    if ! check_adversarial_untouched "${clone}" "${pre}"; then
-      set_status "${project_root}" "${slug}" "failed:adversarial-tamper"
-      die "programmer modified ${ADV_TEST_DIR}"
+    if [[ "${stage}" == "wait" ]]; then
+      wait_for_file "${project_root}" "${slug}" "programmer" "${clone}/.herd/build-${round}.md"
+      if (( round > 1 )); then
+        wait_for_line "${project_root}" "${slug}" "programmer" "${clone}/.herd/build-${round}.md" \
+          "COMMENTS: FULFILLED" \
+          "Your .herd/build-${round}.md does not end with the line COMMENTS: FULFILLED. Finish every comment in .herd/tasks/fix-${round}.md, commit, then add that line as the last line of .herd/build-${round}.md."
+      fi
+      local pre
+      pre="$(read_meta "${project_root}" "${slug}" "pre-${round}")"
+      [[ -n "${pre}" ]] || pre="$(git -C "${clone}" rev-parse HEAD)"
+      if ! check_adversarial_untouched "${clone}" "${pre}"; then
+        set_status "${project_root}" "${slug}" "failed:adversarial-tamper"
+        die "programmer modified ${ADV_TEST_DIR}"
+      fi
+      append_log "${project_root}" "${slug}" "round ${round}: build report written"
+      stage="verify"
     fi
 
-    if [[ -z "${pr_url}" ]]; then
-      pr_url="$(open_or_update_pr "${clone}" "${project_root}" "${slug}" "${feature}" || true)"
-    else
-      git -C "${clone}" push origin "HEAD:feat/${slug}" || true
+    if [[ "${stage}" == "verify" ]]; then
+      if [[ -z "${pr_url}" ]]; then
+        pr_url="$(open_or_update_pr "${clone}" "${project_root}" "${slug}" "${feature}" || true)"
+      else
+        GIT_TERMINAL_PROMPT=0 git -C "${clone}" push origin "HEAD:feat/${slug}" >/dev/null 2>&1 \
+          || append_log "${project_root}" "${slug}" "push feat/${slug} failed; verifier still runs"
+      fi
+      pr_url="$(get_pr_url "${project_root}" "${slug}")"
+      render_template "${HERD_TEAM_PROMPTS}/verifier.md" "${clone}/.herd/tasks/verify-${round}.md" \
+        FEATURE "${feature}" \
+        SLUG "${slug}" \
+        DESIGN "${design_path}" \
+        ROUND "${round}" \
+        BASE "${BASE_BRANCH}" \
+        ADV_DIR "${ADV_TEST_DIR}" \
+        TEST_CMD "${TEST_CMD:-true}" \
+        PR_URL "${pr_url:-https://example.invalid/pr-pending}" \
+        WORKSPACE_AGENTS "${workspace_rules}"
+      prompt_agent "${v_name}" ".herd/tasks/verify-${round}.md" "$(role_timeout verifier)"
+      append_log "${project_root}" "${slug}" "round ${round}: verifier prompted"
+      stage="review"
     fi
-    pr_url="$(get_pr_url "${project_root}" "${slug}")"
 
-    render_template "${HERD_TEAM_PROMPTS}/verifier.md" "${clone}/.herd/tasks/verify-${round}.md" \
-      FEATURE "${feature}" \
-      SLUG "${slug}" \
-      DESIGN "${design_path}" \
-      ROUND "${round}" \
-      BASE "${BASE_BRANCH}" \
-      ADV_DIR "${ADV_TEST_DIR}" \
-      TEST_CMD "${TEST_CMD:-true}" \
-      PR_URL "${pr_url:-https://example.invalid/pr-pending}" \
-      WORKSPACE_AGENTS "${workspace_rules}"
-
-    prompt_agent "${v_name}" ".herd/tasks/verify-${round}.md" "$(role_timeout verifier)"
+    # stage == review
     local review="${clone}/.herd/reviews/round-${round}.md"
     wait_for_file "${project_root}" "${slug}" "verifier" "${review}"
-
-    # sync review into project run dir
     mkdir -p "$(run_dir "${project_root}" "${slug}")/reviews"
     cp "${review}" "$(run_dir "${project_root}" "${slug}")/reviews/round-${round}.md"
 
     local verdict certainty
     verdict="$(read_verdict "${review}")"
     certainty="$(read_certainty "${review}")"
+    append_log "${project_root}" "${slug}" "round ${round}: ${verdict} ${certainty}"
+    post_review_comment "${clone}" "${pr_url}" "${review}" "${round}"
 
     if [[ "${verdict}" == "VERDICT: PASS" ]]; then
       open_or_update_pr "${clone}" "${project_root}" "${slug}" "${feature}" "${review}" >/dev/null || true
@@ -412,25 +526,18 @@ run_feature_pipeline() {
           round=$((round + 1))
           local comments
           comments="$(gh api "repos/{owner}/{repo}/pulls/$(gh pr view "${url}" --json number --jq .number)/comments" --jq '.[].body' 2>/dev/null || true)"
-          render_template "${HERD_TEAM_PROMPTS}/fix.md" "${clone}/.herd/tasks/fix-${round}.md" \
-            FEATURE "${feature}" \
-            SLUG "${slug}" \
-            DESIGN "${design_path}" \
-            ROUND "${round}" \
-            REVIEW ".herd/reviews/round-$((round - 1)).md" \
-            BASE "${BASE_BRANCH}" \
-            ADV_DIR "${ADV_TEST_DIR}" \
-            TEST_CMD "${TEST_CMD:-true}" \
-            COMMENTS "${comments}"$'\n'"Human requested changes on ${url}" \
-            WORKSPACE_AGENTS "${workspace_rules}"
+          render_fix_task "${clone}" "${feature}" "${slug}" "${design_path}" "${round}" \
+            "${comments}"$'\n'"Human requested changes on ${url}" "${workspace_rules}"
           break
         fi
       done
+      stage="prompt"
       continue
     fi
 
-    # Verifier FAIL. Human change requests above ignore this cap.
-    if (( round >= MAX_ROUNDS )); then
+    # Verifier FAIL: the review goes straight back to the programmer.
+    # Human change requests above ignore this cap. MAX_ROUNDS=0 means no cap.
+    if [[ "${MAX_ROUNDS}" != "0" ]] && (( round >= MAX_ROUNDS )); then
       set_status "${project_root}" "${slug}" "failed:max-rounds"
       if [[ -n "${pr_url}" ]]; then
         append_log "${project_root}" "${slug}" "PR: ${pr_url}"
@@ -438,18 +545,129 @@ run_feature_pipeline() {
       return 1
     fi
     round=$((round + 1))
-    render_template "${HERD_TEAM_PROMPTS}/fix.md" "${clone}/.herd/tasks/fix-${round}.md" \
-      FEATURE "${feature}" \
-      SLUG "${slug}" \
-      DESIGN "${design_path}" \
-      ROUND "${round}" \
-      REVIEW ".herd/reviews/round-$((round - 1)).md" \
-      BASE "${BASE_BRANCH}" \
-      ADV_DIR "${ADV_TEST_DIR}" \
-      TEST_CMD "${TEST_CMD:-true}" \
-      COMMENTS "$(tail -n +3 "${review}")" \
-      WORKSPACE_AGENTS "${workspace_rules}"
+    render_fix_task "${clone}" "${feature}" "${slug}" "${design_path}" "${round}" \
+      "$(tail -n +3 "${review}")" "${workspace_rules}"
+    stage="prompt"
   done
+}
+
+herdr_agent_status_of() {
+  herdr agent get "$1" 2>/dev/null | jq -r '.result.agent.agent_status // "unknown"' 2>/dev/null || printf 'unknown\n'
+}
+
+# Work out where a run stopped from the files in its clone.
+# Prints "<round> <stage>", or "0 design" when the design is missing.
+resume_point() {
+  local clone="$1"
+  local design_path="$2"
+  if [[ ! -f "${clone}/${design_path}" ]]; then
+    printf '0 design\n'
+    return 0
+  fi
+  local n=0 f k
+  for f in "${clone}"/.herd/tasks/build-*.md "${clone}"/.herd/tasks/fix-*.md; do
+    [[ -f "${f}" ]] || continue
+    k="$(basename "${f}" .md)"
+    k="${k##*-}"
+    [[ "${k}" =~ ^[0-9]+$ ]] || continue
+    (( k > n )) && n="${k}"
+  done
+  if (( n == 0 )); then
+    printf '1 prompt\n'
+  elif [[ -f "${clone}/.herd/reviews/round-${n}.md" ]]; then
+    printf '%s review\n' "${n}"
+  elif [[ -f "${clone}/.herd/tasks/verify-${n}.md" ]]; then
+    printf '%s verified\n' "${n}"
+  elif [[ -f "${clone}/.herd/build-${n}.md" ]]; then
+    printf '%s verify\n' "${n}"
+  else
+    printf '%s built\n' "${n}"
+  fi
+}
+
+# Continue a run whose driver died. Agents keep their panes and context; only
+# the schedule is rebuilt. With --detach the driver runs in its own session and
+# logs to the run directory, so closing the terminal does not stop the loop.
+cmd_resume() {
+  local slug="" detach=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --detach) detach=1; shift ;;
+      *) [[ -z "${slug}" ]] || die "unexpected argument: $1"; slug="$1"; shift ;;
+    esac
+  done
+  [[ -n "${slug}" ]] || die "usage: ht resume <slug> [--detach]"
+  local project_root
+  project_root="$(find_project_root)" || die "not inside a git project"
+  load_config "${project_root}"
+  require_cmd git jq herdr
+
+  if (( detach == 1 )); then
+    local logf
+    logf="$(ensure_run_dir "${project_root}" "${slug}")/log/driver.log"
+    (cd "${project_root}" && setsid nohup "${HERD_TEAM_ROOT}/bin/herd-team" resume "${slug}" >>"${logf}" 2>&1 </dev/null &)
+    info "resumed ${slug} in the background; log: ${logf}"
+    return 0
+  fi
+
+  local clone feature
+  clone="$(read_meta "${project_root}" "${slug}" "clone")"
+  [[ -n "${clone}" && -d "${clone}" ]] || die "no clone recorded for ${slug}"
+  retarget_clone_origin "${project_root}" "${clone}"
+  feature="$(read_meta "${project_root}" "${slug}" "feature")"
+  if [[ -z "${feature}" ]]; then
+    feature="$(sed -n 's/^Feature: //p' "${clone}/.herd/tasks/design.md" 2>/dev/null | head -1)"
+  fi
+  [[ -n "${feature}" ]] || die "cannot tell the feature for ${slug}"
+
+  local role name
+  for role in designer programmer verifier; do
+    name="$(read_meta "${project_root}" "${slug}" "agent-${role}")"
+    [[ -n "${name}" ]] || die "no ${role} agent recorded for ${slug}"
+    [[ "$(herdr_agent_status_of "${name}")" != "unknown" ]] \
+      || die "agent ${name} is gone; start a new run with ht feature"
+  done
+
+  PROJECT_ROOT_FOR_RUN="${project_root}"
+  local workspace_root workspace_rules=none
+  if workspace_root="$(find_workspace_root "${project_root}")" && [[ -f "${workspace_root}/AGENTS.md" ]]; then
+    workspace_rules="${workspace_root}/AGENTS.md"
+  fi
+  local design_path="docs/design/${slug}.md"
+  local point round stage
+  point="$(resume_point "${clone}" "${design_path}")"
+  round="${point%% *}"
+  stage="${point##* }"
+  append_log "${project_root}" "${slug}" "resume at round ${round} stage ${stage}"
+  info "resume ${slug}: round ${round}, ${stage}"
+
+  local p_name v_name
+  p_name="$(read_meta "${project_root}" "${slug}" "agent-programmer")"
+  v_name="$(read_meta "${project_root}" "${slug}" "agent-verifier")"
+  case "${stage}" in
+    design)
+      prompt_agent "$(read_meta "${project_root}" "${slug}" "agent-designer")" ".herd/tasks/design.md" "$(role_timeout designer)"
+      wait_for_file "${project_root}" "${slug}" "designer" "${clone}/${design_path}"
+      round=1; stage="prompt"
+      ;;
+    built)
+      # Prompted, no report yet. An idle programmer stopped early: prompt again.
+      if [[ "$(herdr_agent_status_of "${p_name}")" == "idle" ]]; then
+        local task=".herd/tasks/build-${round}.md"
+        (( round > 1 )) && task=".herd/tasks/fix-${round}.md"
+        prompt_agent "${p_name}" "${task}" "$(role_timeout programmer)"
+      fi
+      stage="wait"
+      ;;
+    verified)
+      if [[ "$(herdr_agent_status_of "${v_name}")" == "idle" ]]; then
+        prompt_agent "${v_name}" ".herd/tasks/verify-${round}.md" "$(role_timeout verifier)"
+      fi
+      stage="review"
+      ;;
+  esac
+  set_status "${project_root}" "${slug}" "running"
+  feature_rounds "${project_root}" "${clone}" "${slug}" "${feature}" "${design_path}" "${workspace_rules}" "${round}" "${stage}"
 }
 
 cmd_feature() {

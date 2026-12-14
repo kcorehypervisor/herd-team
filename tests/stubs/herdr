@@ -113,6 +113,11 @@ case "${1:-}" in
               git -C "${clone}" add "docs/design/${slug}.md" 2>/dev/null || true
               git -C "${clone}" commit -m "docs: design ${slug}" 2>/dev/null || true
               ;;
+            *"does not end with the line COMMENTS: FULFILLED"*)
+              round="$(printf '%s' "${text}" | sed -n 's/.*build-\([0-9]\+\).*/\1/p')"
+              echo "COMMENTS: FULFILLED" >>"${clone}/.herd/build-${round}.md"
+              echo "reminded ${round}" >>"${STATE_DIR}/reminders.log"
+              ;;
             *build-*.md*|*fix-*.md*)
               round="$(printf '%s' "${text}" | sed -n 's/.*build-\([0-9]\+\).*/\1/p; t; s/.*fix-\([0-9]\+\).*/\1/p')"
               [[ -n "${round}" ]] || round=1
@@ -128,7 +133,7 @@ case "${1:-}" in
                 echo "changes: round ${round}"
                 echo "test: true"
                 echo "result: ok"
-                if [[ "${text}" == *fix-* ]]; then
+                if [[ "${text}" == *fix-* && "${scenario}" != "forget-comments" ]]; then
                   echo "COMMENTS: FULFILLED"
                 fi
               } >"${clone}/.herd/build-${round}.md"
@@ -138,7 +143,7 @@ case "${1:-}" in
               [[ -n "${round}" ]] || round=1
               mkdir -p "${clone}/.herd/reviews" "${clone}/tests/adversarial"
               case "${scenario}" in
-                fail-then-pass)
+                fail-then-pass|forget-comments)
                   if [[ "${round}" == "1" ]]; then
                     echo 'failing' >"${clone}/tests/adversarial/r1.sh"
                     git -C "${clone}" add tests/adversarial/r1.sh
@@ -196,6 +201,14 @@ JSON
         ;;
       list)
         json_ok '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[]}}'
+        ;;
+      get)
+        if grep -qx "${3}" "${STATE_DIR}/agents.log" 2>/dev/null; then
+          json_ok "{\"id\":\"cli:agent:get\",\"result\":{\"type\":\"agent_info\",\"agent\":{\"name\":\"${3}\",\"agent_status\":\"idle\"}}}"
+        else
+          echo '{"error":{"code":"agent_not_found"}}' >&2
+          exit 1
+        fi
         ;;
       wait)
         json_ok "{\"id\":\"cli:agent:wait\",\"result\":{\"type\":\"agent_info\",\"agent\":{\"name\":\"${3}\",\"pane_id\":\"w1:p1\",\"terminal_id\":\"t1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"focused\":false,\"agent_status\":\"idle\",\"revision\":1}}}"

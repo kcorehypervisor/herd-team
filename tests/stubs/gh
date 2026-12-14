@@ -58,6 +58,9 @@ case "${1:-}" in
       merge)
         echo "MERGED" >"${STATE_DIR}/pr-state"
         ;;
+      comment)
+        echo "comment" >>"${STATE_DIR}/comments.log"
+        ;;
       *)
         echo "fake gh pr: $*" >&2
         exit 1

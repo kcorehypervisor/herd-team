@@ -104,8 +104,8 @@ The examples use `/home/user/dev`. Set `WORKSPACE_ROOT` in `team.conf` for anoth
 4. Three herdr panes: designer → programmer → adversarial verifier.
 5. Progress is files under `.herd/`, never parsed from `agent read`.
 6. On `VERDICT: PASS` + `CERTAINTY: 100`, the script approves and merges the PR.
-7. Otherwise status is `blocked:human-review` and the verifier pane shows the PR URL.
-8. Change requests (verifier or human) go back to the programmer; then another review.
+7. `VERDICT: PASS` with `CERTAINTY: HUMAN` sets status `blocked:human-review`, and the verifier pane shows the PR URL.
+8. `VERDICT: FAIL` goes straight back to the programmer as `.herd/tasks/fix-<round+1>.md`, then another review. The loop runs until the verifier passes. `MAX_ROUNDS=0` (the default) means no cap. Each review is also posted as a PR comment. Human change requests on the PR go back the same way.
 9. Dependent features wait until the dependency is on `main`, rebase, and continue.
 
 ## Agent architecture
@@ -126,7 +126,7 @@ sequenceDiagram
   Script->>Script: start every node whose deps are merged
 ```
 
-One feature. Three agents. Designer is Opus and writes no code. Programmer is DeepSeek V4 Pro. Verifier is Opus and adversarial.
+One feature. Three agents. Designer is Opus 5.5 and writes no code. Programmer is DeepSeek V4 Pro. Verifier is Gemini 4 Neon and adversarial. `ht` stays up until each handoff file exists. It does not treat the agent going idle, or a five-minute herdr wait, as the end of the task.
 
 ```mermaid
 sequenceDiagram
@@ -198,20 +198,20 @@ sequenceDiagram
 | Design done | `docs/design/<slug>.md` |
 | Build done | `.herd/build-<round>.md` |
 | Review done | `.herd/reviews/round-<n>.md` (line 1 `VERDICT:`, line 2 `CERTAINTY:`) |
-| Fix done | `.herd/build-<round>.md` ends with `COMMENTS: FULFILLED` |
+| Fix done | `.herd/build-<round>.md` ends with `COMMENTS: FULFILLED`. If the line is missing, `ht` prompts the programmer once to add it and keeps waiting |
 | Plan ready | `.herd/plan.json` |
 | Plan approved | `.herd/plan.approved` |
 | Design approved (optional) | `.herd/runs/<slug>/design.approved` |
 
 ## Status values
 
-`running`, `blocked:<agent>`, `blocked:design-approval`, `blocked:needs-merge:<dep>`, `blocked:human-review`, `passed`, `pr-open`, `merged`, `failed:<reason>`
+`running`, `fixing:round-<n>`, `blocked:<agent>`, `blocked:design-approval`, `blocked:needs-merge:<dep>`, `blocked:human-review`, `passed`, `pr-open`, `merged`, `failed:<reason>`
 
 ## Config
 
 Layers: built-in defaults → `~/.config/herd-team/team.conf` → repo `.herd-team.conf`.
 
-Important keys: `BASE_BRANCH`, `MAX_ROUNDS`, `MAX_PARALLEL` (0 = whole wave), `BLOCK_WAIT`, `OPEN_PR`, `DESIGN_APPROVAL`, `TEST_CMD`, `ADV_TEST_DIR`, `WORKSPACE_ROOT`, role `*_KIND` / `*_MODEL` / `*_TIMEOUT`.
+Important keys: `BASE_BRANCH`, `MAX_ROUNDS` (0 = loop until PASS), `MAX_PARALLEL` (0 = whole wave), `BLOCK_WAIT`, `OPEN_PR`, `DESIGN_APPROVAL`, `TEST_CMD`, `ADV_TEST_DIR`, `WORKSPACE_ROOT`, role `*_KIND` / `*_MODEL` / `*_TIMEOUT`.
 
 Programmer and verifier must differ in kind, model, or args.
 
@@ -225,6 +225,7 @@ OpenCode does not load a parent `AGENTS.md` above a repo outside `$HOME`. herd-t
 ht ws new|adopt|sync|open|list|status
 ht project new|import|adopt|upgrade
 ht feature "<desc>" [--branch name]
+ht resume <slug> [--detach]
 ht coordinate "<goal>"
 ht status
 ht clean <slug>
@@ -232,6 +233,20 @@ ht setup-global
 ```
 
 All mutating commands support `--dry-run`. Overwrites require `--force`.
+
+### Resume
+
+`ht` is the schedule. If it dies (terminal closed, host reboot, an error), the agents stay in their panes but nobody hands work on. `ht resume <slug>` rebuilds the schedule from the files in the feature clone and continues the loop:
+
+| Files present | Resumes at |
+| --- | --- |
+| no design | prompt the designer |
+| `tasks/build-N.md` or `tasks/fix-N.md`, no `build-N.md` | wait for the programmer (prompt again if it is idle) |
+| `build-N.md`, no `tasks/verify-N.md` | prompt the verifier |
+| `tasks/verify-N.md`, no review | wait for the verifier (prompt again if it is idle) |
+| `reviews/round-N.md` | act on the verdict: FAIL → fix round N+1, PASS → merge or human review |
+
+`--detach` runs the driver in its own session and logs to `.herd/runs/<slug>/log/driver.log`, so closing the terminal does not stop the loop.
 
 ## Tests
 
