@@ -465,9 +465,15 @@ post_pr_note() {
 # Post every verifier review not yet on the PR, oldest first.
 post_review_comments() {
   local clone="$1" project_root="$2" slug="$3" upto="$4" r
+  local kind
   for (( r = 1; r <= upto; r++ )); do
     post_pr_note "${clone}" "${project_root}" "${slug}" "${clone}/.herd/reviews/round-${r}.md" \
       "herd-team round ${r} review" "commented-${r}"
+    for kind in build review; do
+      grep -qx 'RULINGS: DONE' "${clone}/.herd/rulings/${kind}-${r}.md" 2>/dev/null || continue
+      post_pr_note "${clone}" "${project_root}" "${slug}" "${clone}/.herd/rulings/${kind}-${r}.md" \
+        "herd-team designer ruling (${kind}, round ${r})" "commented-ruling-${kind}-${r}"
+    done
   done
 }
 
