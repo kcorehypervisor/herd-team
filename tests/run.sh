@@ -539,6 +539,8 @@ test_design_question_goes_to_designer() {
   assert_eq "$(cat "${proj}/.herd/runs/ask-the-designer/status")" "merged" "ruled run merges"
   grep -q 'ruled build-1' "${HERD_FAKE_STATE}/rulings.log" || fail "designer was not asked to rule"
   grep -q 'DESIGN-QUESTION: 2.4' "${clone}/.herd/tasks/rule-build-1.md" || fail "ruling task carries the question"
+  [[ -f "${clone}/.herd/skills/programmer/SKILL.md" ]] || fail "role skills copied into the clone"
+  grep -q '.herd/skills/adversarial-verifier/SKILL.md' "${clone}/.herd/tasks/verify-1.md" || fail "task names its skill path"
   grep -q 'Design rulings this round: .herd/rulings/build-1.md' "${clone}/.herd/tasks/verify-1.md" || fail "verifier gets the ruling"
   grep -q 'designer ruling (build, round 1)' "${HERD_FAKE_GH_STATE}/commands.log" 2>/dev/null \
     || grep -q 'designer ruling' "${proj}/.herd/runs/ask-the-designer/log/events.log" || fail "ruling posted"

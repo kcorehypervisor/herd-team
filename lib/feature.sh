@@ -302,6 +302,18 @@ start_feature_agents() {
   write_meta "${PROJECT_ROOT_FOR_RUN}" "${slug}" "clone" "${clone}"
 }
 
+# Every task names its role skill by path, so copy the skills into the
+# clone's (git-excluded) .herd/skills. Agents then follow the same rules
+# whether or not the project was adopted or ht setup-global was run.
+install_role_skills() {
+  local dir="$1" skill
+  for skill in "${HERD_TEAM_ROOT}"/skills/*/; do
+    skill="$(basename "${skill}")"
+    mkdir -p "${dir}/.herd/skills/${skill}"
+    cp -f "${HERD_TEAM_ROOT}/skills/${skill}/SKILL.md" "${dir}/.herd/skills/${skill}/SKILL.md"
+  done
+}
+
 prompt_agent() {
   local name="$1"
   local task_rel="$2"
@@ -347,6 +359,7 @@ run_feature_pipeline() {
   local clone
   clone="$(prepare_feature_clone "${project_root}" "${slug}" "${run_id}")"
   write_meta "${project_root}" "${slug}" "clone" "${clone}"
+  install_role_skills "${clone}"
 
   local label
   if [[ -n "${workspace_root:-}" ]]; then
@@ -710,6 +723,7 @@ cmd_resume() {
   clone="$(read_meta "${project_root}" "${slug}" "clone")"
   [[ -n "${clone}" && -d "${clone}" ]] || die "no clone recorded for ${slug}"
   retarget_clone_origin "${project_root}" "${clone}"
+  install_role_skills "${clone}"
   feature="$(read_meta "${project_root}" "${slug}" "feature")"
   if [[ -z "${feature}" ]]; then
     feature="$(sed -n 's/^Feature: //p' "${clone}/.herd/tasks/design.md" 2>/dev/null | head -1)"

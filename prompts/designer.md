@@ -4,7 +4,7 @@ Feature: {{FEATURE}}
 Slug: {{SLUG}}
 Base branch: {{BASE}}
 
-Read and follow the designer skill. Load `workspace-rules` if available.
+Read and follow the designer skill in `.herd/skills/designer/SKILL.md`. Load `workspace-rules` if available.
 Workspace rules file: {{WORKSPACE_AGENTS}}
 
 Write `docs/design/{{SLUG}}.md` with:

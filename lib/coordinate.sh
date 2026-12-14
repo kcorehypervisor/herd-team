@@ -21,6 +21,7 @@ cmd_coordinate() {
     cp "${project_root}/.herd/opencode/coordinator.json" "${project_root}/opencode.json" 2>/dev/null || true
   fi
 
+  install_role_skills "${project_root}"
   render_template "${HERD_TEAM_PROMPTS}/coordinator.md" "${project_root}/.herd/tasks/coordinate.md" \
     GOAL "${goal}" \
     BASE "${BASE_BRANCH}" \

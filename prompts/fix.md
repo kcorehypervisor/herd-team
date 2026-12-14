@@ -9,7 +9,7 @@ Base branch: {{BASE}}
 Adversarial tests: {{ADV_DIR}}
 Test command: {{TEST_CMD}}
 
-Read and follow the programmer skill. Load `workspace-rules` if available.
+Read and follow the programmer skill in `.herd/skills/programmer/SKILL.md`. Load `workspace-rules` if available.
 Workspace rules file: {{WORKSPACE_AGENTS}}
 
 Implement every comment in {{REVIEW}} and any GitHub change requests listed below.

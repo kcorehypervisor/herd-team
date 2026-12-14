@@ -8,7 +8,7 @@ Why you are asked: {{REASON}}
 Build report: {{BUILD}}
 Latest review: {{REVIEW}}
 
-Read and follow the designer skill. Load `workspace-rules` if available.
+Read and follow the designer skill in `.herd/skills/designer/SKILL.md`. Load `workspace-rules` if available.
 Workspace rules file: {{WORKSPACE_AGENTS}}
 
 The build loop cannot settle the points below by itself. You own the design: rule on each one.

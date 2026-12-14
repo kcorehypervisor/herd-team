@@ -12,7 +12,7 @@ Build report: {{BUILD}}
 Previous review: {{PREV_REVIEW}}
 Design rulings this round: {{RULINGS}}
 
-Read and follow the adversarial-verifier skill. Load `workspace-rules` if available.
+Read and follow the adversarial-verifier skill in `.herd/skills/adversarial-verifier/SKILL.md`. Load `workspace-rules` if available.
 Workspace rules file: {{WORKSPACE_AGENTS}}
 
 Assume the diff against {{BASE}} is broken.
