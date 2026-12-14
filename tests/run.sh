@@ -611,6 +611,18 @@ test_task_files_are_timestamped() {
   pass "task files are .herd/tasks/<timestamp>-<name>.md"
 }
 
+test_progress_is_not_stuck() {
+  setup_path
+  export HERD_FAKE_SCENARIO=progress
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && MAX_ROUNDS=0 "${HT}" feature "making progress")
+  assert_eq "$(cat "${proj}/.herd/runs/making-progress/status")" "merged" "progressing run merges"
+  [[ ! -s "${HERD_FAKE_STATE}/rulings.log" ]] || fail "a round that fixed a test is not stuck"
+  pass "an end-to-end test failing while other findings are fixed is progress"
+}
+
 main() {
   test_render_special_chars
   test_ws_new_idempotent
@@ -638,6 +650,7 @@ main() {
   test_stuck_test_goes_to_designer
   test_stuck_after_ruling_stops
   test_task_files_are_timestamped
+  test_progress_is_not_stuck
   test_certainty_human
   test_changes_requested
   test_import_local_bare

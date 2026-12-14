@@ -49,9 +49,9 @@ herd_team_set_defaults() {
   IDLE_NUDGE="${IDLE_NUDGE:-300}"
   IDLE_NUDGE_MAX="${IDLE_NUDGE_MAX:-3}"
   IDLE_POLL="${IDLE_POLL:-10}"
-  # A test failing in this many consecutive reviews goes to the designer;
-  # still failing STUCK_ROUNDS-1 rounds after the ruling, the run stops
-  # as failed:stuck. 0 turns this off.
+  # A test failing in this many consecutive reviews, with nothing fixed in
+  # between, goes to the designer; still stuck STUCK_ROUNDS rounds after a
+  # ruling that covered it, the run stops as failed:stuck. 0 turns this off.
   STUCK_ROUNDS="${STUCK_ROUNDS:-2}"
   # Send /new (opencode, codex) or /clear (claude) to the programmer and
   # verifier before each new round.

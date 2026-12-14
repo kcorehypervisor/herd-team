@@ -184,6 +184,15 @@ case "${1:-}" in
                     printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nno ruling\n' >"${clone}/.herd/reviews/round-${round}.md"
                   fi
                   ;;
+                progress)
+                  # test_e2e fails every round for a new reason while another
+                  # finding is fixed each round; passes in round 4.
+                  if [[ "${round}" -ge 4 ]]; then
+                    printf 'VERDICT: PASS\nCERTAINTY: 100\nok\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  else
+                    printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nProved by: t.py::T::test_e2e\nProved by: t.py::T::test_r%s\n' "${round}" >"${clone}/.herd/reviews/round-${round}.md"
+                  fi
+                  ;;
                 stuck|stuck-forever)
                   if [[ "${scenario}" == "stuck" ]] && ls "${clone}"/.herd/rulings/review-*.md >/dev/null 2>&1; then
                     printf 'VERDICT: PASS\nCERTAINTY: 100\nok per ruling\n' >"${clone}/.herd/reviews/round-${round}.md"

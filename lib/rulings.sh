@@ -19,16 +19,24 @@ review_test_ids() {
   grep -oE '::test_[A-Za-z0-9_]+' "$1" 2>/dev/null | sed 's/^:://' | sort -u || true
 }
 
-# Tests cited by each of the last STUCK_ROUNDS reviews up to <round>.
+# Tests stuck over the last STUCK_ROUNDS reviews up to <round>: cited in
+# every one of them, in a window where no round fixed anything (every test
+# a review cites is cited again by the next). A test name alone is no
+# proof: an end-to-end test can fail for a new bug each round while the
+# previous round's failures are fixed, and that is progress.
 stuck_tests() {
   local clone="$1" round="$2" n="${STUCK_ROUNDS}"
   [[ "${n}" != "0" ]] && (( round >= n )) || return 0
-  local r common f
-  common="$(review_test_ids "${clone}/.herd/reviews/round-${round}.md")"
+  local r common prev cur fixed
+  cur="$(review_test_ids "${clone}/.herd/reviews/round-${round}.md")"
+  common="${cur}"
   for (( r = round - 1; r > round - n; r-- )); do
-    f="${clone}/.herd/reviews/round-${r}.md"
-    [[ -f "${f}" ]] || return 0
-    common="$(comm -12 <(printf '%s\n' "${common}") <(review_test_ids "${f}"))"
+    [[ -f "${clone}/.herd/reviews/round-${r}.md" ]] || return 0
+    prev="$(review_test_ids "${clone}/.herd/reviews/round-${r}.md")"
+    fixed="$(comm -23 <(printf '%s\n' "${prev}") <(printf '%s\n' "${cur}") | sed '/^$/d')"
+    [[ -z "${fixed}" ]] || return 0
+    common="$(comm -12 <(printf '%s\n' "${common}") <(printf '%s\n' "${prev}"))"
+    cur="${prev}"
   done
   printf '%s\n' "${common}" | sed '/^$/d'
 }
@@ -91,7 +99,8 @@ consult_designer() {
 }
 
 # After a FAIL review: send tests stuck for STUCK_ROUNDS reviews to the
-# designer once. A test still stuck STUCK_ROUNDS-1 rounds after its ruling
+# designer once. A test still stuck STUCK_ROUNDS rounds after a ruling that
+# covered it
 # needs a person: those tests go to the run's stuck-tests file, and the
 # run fails as failed:stuck.
 handle_stuck_tests() {
@@ -106,7 +115,7 @@ handle_stuck_tests() {
     [[ -f "${ruled_file}" ]] && ruled_at="$(awk -v t="${t}" '$2 == t { print $1 }' "${ruled_file}" | tail -1)"
     if [[ -z "${ruled_at}" ]]; then
       fresh="${fresh}${t}"$'\n'
-    elif (( round > ruled_at && round - ruled_at >= STUCK_ROUNDS - 1 )); then
+    elif (( round - ruled_at >= STUCK_ROUNDS )); then
       hopeless="${hopeless}${t}"$'\n'
     fi
   done <<<"${stuck}"
@@ -125,8 +134,19 @@ handle_stuck_tests() {
   q="These adversarial tests failed in each of the last ${STUCK_ROUNDS} reviews. Decide whether the design asks for something wrong or impossible (CHANGE), or is right and the programmer must meet it (KEEP, with how):"$'\n\n'"${list}"
   consult_designer "${project_root}" "${clone}" "${slug}" "${feature}" "${design_path}" "${workspace_rules}" \
     review "${round}" "tests stuck for ${STUCK_ROUNDS} reviews" "${q}"
+  # A test counts as ruled only when the designer saw it: named in the
+  # ruling task ht wrote, or in the ruling itself (one written earlier,
+  # for other points, does not cover it).
+  local task ruling
+  task="$(task_rel "${clone}" "rule-review-${round}")"
+  ruling="${clone}/$(rulings_rel review "${round}")"
   while IFS= read -r t; do
-    [[ -n "${t}" ]] && printf '%s %s\n' "${round}" "${t}" >>"${ruled_file}"
+    [[ -n "${t}" ]] || continue
+    if { [[ -n "${task}" ]] && grep -qF "${t}" "${clone}/${task}"; } || grep -qF "${t}" "${ruling}"; then
+      printf '%s %s\n' "${round}" "${t}" >>"${ruled_file}"
+    else
+      append_log "${project_root}" "${slug}" "round ${round}: ${t} is stuck but ${ruling##*/} does not cover it"
+    fi
   done <<<"${fresh}"
   return 0
 }
