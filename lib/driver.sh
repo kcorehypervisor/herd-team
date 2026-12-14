@@ -87,12 +87,20 @@ remember_run_settings() {
   fi
 }
 
+driver_log() {
+  printf '%s/log/driver.log\n' "$(run_dir "$1" "$2")"
+}
+
+# Start `ht resume <slug>` in its own session. Every fd of the background
+# list goes to the log: an inherited stdout (say, a caller's $(...)) would
+# keep the caller waiting until the driver exits.
 start_detached_driver() {
   local project_root="$1" slug="$2" logf
-  logf="$(ensure_run_dir "${project_root}" "${slug}")/log/driver.log"
+  ensure_run_dir "${project_root}" "${slug}" >/dev/null
+  logf="$(driver_log "${project_root}" "${slug}")"
   mkdir -p "$(dirname "${logf}")"
-  (cd "${project_root}" && setsid nohup "${HERD_TEAM_ROOT}/bin/herd-team" resume "${slug}" >>"${logf}" 2>&1 </dev/null &)
-  printf '%s\n' "${logf}"
+  ( { cd "${project_root}" && exec setsid nohup "${HERD_TEAM_ROOT}/bin/herd-team" resume "${slug}"; } \
+      >>"${logf}" 2>&1 </dev/null & )
 }
 
 # Restart every registered, unfinished run whose driver is gone.
@@ -114,7 +122,8 @@ cmd_resume_all() {
       continue
     fi
     append_log "${project_root}" "${slug}" "watchdog: driver gone while ${status}; resuming"
-    info "resuming ${slug} in ${project_root}: log $(start_detached_driver "${project_root}" "${slug}")"
+    start_detached_driver "${project_root}" "${slug}"
+    info "resuming ${slug} in ${project_root}: log $(driver_log "${project_root}" "${slug}")"
     started=$((started + 1))
   done <"${reg}"
   sort -u "${keep}" >"${reg}"

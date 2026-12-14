@@ -505,6 +505,25 @@ test_resume_all_restarts_dead_drivers() {
   pass "resume --all restarts unfinished runs with dead drivers"
 }
 
+test_detach_returns_at_once() {
+  setup_path
+  local proj fake
+  proj="$(mktemp -d)/proj"
+  mkdir -p "${proj}/.herd/runs/long"
+  fake="$(mktemp -d)/herd-team"
+  mkdir -p "${fake}/bin"
+  printf '#!/usr/bin/env bash\nsleep 5\n' >"${fake}/bin/herd-team"
+  chmod +x "${fake}/bin/herd-team"
+  # A driver that runs long must not hold the caller, even inside $(...).
+  timeout 3 bash -c 'set -euo pipefail
+    source "$1/lib/common.sh"; source "$1/lib/status.sh"; source "$1/lib/driver.sh"
+    HERD_TEAM_ROOT="$2"
+    out="$(start_detached_driver "$3" long; echo started)"
+    [[ "${out}" == started ]]' _ "${ROOT}" "${fake}" "${proj}" \
+    || fail "start_detached_driver waited for the driver"
+  pass "detached driver returns at once"
+}
+
 main() {
   test_render_special_chars
   test_ws_new_idempotent
@@ -527,6 +546,7 @@ main() {
   test_idle_agent_is_nudged
   test_one_driver_per_run
   test_resume_all_restarts_dead_drivers
+  test_detach_returns_at_once
   test_certainty_human
   test_changes_requested
   test_import_local_bare

@@ -681,7 +681,8 @@ cmd_resume() {
   fi
   if (( detach == 1 )); then
     [[ -z "${env_test_cmd}" ]] || write_meta "${project_root}" "${slug}" "test-cmd" "${env_test_cmd}"
-    info "resumed ${slug} in the background; log: $(start_detached_driver "${project_root}" "${slug}")"
+    start_detached_driver "${project_root}" "${slug}"
+    info "resumed ${slug} in the background; log: $(driver_log "${project_root}" "${slug}")"
     return 0
   fi
   claim_driver "${project_root}" "${slug}"
