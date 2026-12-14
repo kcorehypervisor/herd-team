@@ -119,6 +119,12 @@ case "${1:-}" in
               echo "reminded ${round}" >>"${STATE_DIR}/reminders.log"
               ;;
             *build-*.md*|*fix-*.md*)
+              if [[ "${scenario}" == "sleepy" && ! -f "${STATE_DIR}/slept" ]]; then
+                # The programmer goes idle without doing anything, once.
+                touch "${STATE_DIR}/slept"
+                json_ok "{\"id\":\"cli:agent:prompt\",\"result\":{\"type\":\"agent_prompted\"}}"
+                exit 0
+              fi
               round="$(printf '%s' "${text}" | sed -n 's/.*build-\([0-9]\+\).*/\1/p; t; s/.*fix-\([0-9]\+\).*/\1/p')"
               [[ -n "${round}" ]] || round=1
               mkdir -p "${clone}/src" "${clone}/.herd"

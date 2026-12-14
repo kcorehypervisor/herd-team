@@ -44,6 +44,11 @@ herd_team_set_defaults() {
   OPENCODE_QWEN_MODEL="${OPENCODE_QWEN_MODEL:-ml350/qwen25-coder-14b}"
   MERGE_POLL_INTERVAL="${MERGE_POLL_INTERVAL:-30}"
   HUMAN_REVIEW_POLL_INTERVAL="${HUMAN_REVIEW_POLL_INTERVAL:-60}"
+  # An agent idle this many seconds without its handoff file is sent its
+  # task again, at most IDLE_NUDGE_MAX times. 0 turns nudging off.
+  IDLE_NUDGE="${IDLE_NUDGE:-300}"
+  IDLE_NUDGE_MAX="${IDLE_NUDGE_MAX:-3}"
+  IDLE_POLL="${IDLE_POLL:-10}"
 }
 
 load_conf_file() {
@@ -66,6 +71,7 @@ load_config() {
   local env_merge_poll="${MERGE_POLL_INTERVAL-}"
   local env_design_approval="${DESIGN_APPROVAL-}"
   local env_test_cmd="${TEST_CMD-}"
+  local env_idle_nudge="${IDLE_NUDGE-}" env_idle_nudge_max="${IDLE_NUDGE_MAX-}" env_idle_poll="${IDLE_POLL-}"
 
   herd_team_set_defaults
   load_conf_file "${HERD_TEAM_ROOT}/team.conf"
@@ -81,6 +87,9 @@ load_config() {
   [[ -n "${env_merge_poll}" ]] && MERGE_POLL_INTERVAL="${env_merge_poll}"
   [[ -n "${env_design_approval}" ]] && DESIGN_APPROVAL="${env_design_approval}"
   [[ -n "${env_test_cmd}" ]] && TEST_CMD="${env_test_cmd}"
+  [[ -n "${env_idle_nudge}" ]] && IDLE_NUDGE="${env_idle_nudge}"
+  [[ -n "${env_idle_nudge_max}" ]] && IDLE_NUDGE_MAX="${env_idle_nudge_max}"
+  [[ -n "${env_idle_poll}" ]] && IDLE_POLL="${env_idle_poll}"
 
   if [[ "${PROGRAMMER_KIND}" == "${VERIFIER_KIND}" && "${PROGRAMMER_MODEL}" == "${VERIFIER_MODEL}" && "${PROGRAMMER_ARGS}" == "${VERIFIER_ARGS}" ]]; then
     die "programmer and verifier must differ (kind/model/args)"

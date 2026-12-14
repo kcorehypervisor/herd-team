@@ -205,13 +205,13 @@ sequenceDiagram
 
 ## Status values
 
-`running`, `fixing:round-<n>`, `blocked:<agent>`, `blocked:design-approval`, `blocked:needs-merge:<dep>`, `blocked:human-review`, `passed`, `pr-open`, `merged`, `failed:<reason>`
+`running`, `fixing:round-<n>`, `blocked:<agent>`, `blocked:<agent>:idle` (nudged `IDLE_NUDGE_MAX` times and still idle), `blocked:design-approval`, `blocked:needs-merge:<dep>`, `blocked:human-review`, `passed`, `pr-open`, `merged`, `failed:<reason>`
 
 ## Config
 
 Layers: built-in defaults → `~/.config/herd-team/team.conf` → repo `.herd-team.conf`.
 
-Important keys: `BASE_BRANCH`, `MAX_ROUNDS` (0 = loop until PASS), `MAX_PARALLEL` (0 = whole wave), `BLOCK_WAIT`, `OPEN_PR`, `DESIGN_APPROVAL`, `TEST_CMD`, `ADV_TEST_DIR`, `WORKSPACE_ROOT`, role `*_KIND` / `*_MODEL` / `*_TIMEOUT`.
+Important keys: `BASE_BRANCH`, `MAX_ROUNDS` (0 = loop until PASS), `MAX_PARALLEL` (0 = whole wave), `BLOCK_WAIT`, `OPEN_PR`, `DESIGN_APPROVAL`, `TEST_CMD`, `IDLE_NUDGE` / `IDLE_NUDGE_MAX`, `ADV_TEST_DIR`, `WORKSPACE_ROOT`, role `*_KIND` / `*_MODEL` / `*_TIMEOUT`.
 
 Programmer and verifier must differ in kind, model, or args.
 
@@ -226,6 +226,8 @@ ht ws new|adopt|sync|open|list|status
 ht project new|import|adopt|upgrade
 ht feature "<desc>" [--branch name]
 ht resume <slug> [--detach]
+ht resume --all
+ht watchdog install|uninstall|status
 ht coordinate "<goal>"
 ht status
 ht clean <slug>
@@ -247,6 +249,17 @@ All mutating commands support `--dry-run`. Overwrites require `--force`.
 | `reviews/round-N.md` | act on the verdict: FAIL → fix round N+1, PASS → merge or human review |
 
 `--detach` runs the driver in its own session and logs to `.herd/runs/<slug>/log/driver.log`, so closing the terminal does not stop the loop.
+
+If all three agents are gone (herdr restarted, host rebooted), resume starts them again in a new herdr workspace; the work is in the clone's handoff files. If only some are gone the run becomes `failed:agents-gone`.
+
+### Unattended recovery
+
+Nothing in the loop waits for a person except `blocked:human-review`:
+
+- **One driver per run.** The driver writes `.herd/runs/<slug>/driver-pid`; a second `ht feature` or `ht resume` for the same run refuses while that process lives. `ht status` shows the driver PID, or `DEAD` for an unfinished run nobody drives.
+- **Idle agents are nudged.** While ht waits for a handoff file it checks the agent every `IDLE_POLL` seconds. An agent idle for `IDLE_NUDGE` seconds (default 300) without writing the file gets its task again, at most `IDLE_NUDGE_MAX` times (default 3); after that the status is `blocked:<agent>:idle` and ht keeps waiting.
+- **Settings stay with the run.** A `TEST_CMD` given in the environment is saved in `.herd/runs/<slug>/test-cmd` and reused by every resume.
+- **Dead drivers are restarted.** Every run is listed in `~/.local/state/herd-team/runs`. `ht resume --all` restarts each unfinished run (`failed:*`, `passed` and `merged` are finished) whose driver is dead. `ht watchdog install` adds a systemd user timer that runs it at boot and every 5 minutes (`WATCHDOG_INTERVAL`).
 
 ## Tests
 

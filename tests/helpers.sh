@@ -12,6 +12,8 @@ setup_path() {
   export PATH="${stubs}:$PATH"
   export HERD_FAKE_STATE="$(mktemp -d)"
   export HERD_FAKE_GH_STATE="$(mktemp -d)"
+  export XDG_STATE_HOME="$(mktemp -d)"
+  unset TEST_CMD MAX_ROUNDS IDLE_NUDGE IDLE_POLL IDLE_NUDGE_MAX
   export BLOCK_WAIT=5
   export HUMAN_REVIEW_POLL_INTERVAL=1
   export MERGE_POLL_INTERVAL=1

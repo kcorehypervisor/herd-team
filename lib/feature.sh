@@ -90,22 +90,55 @@ prepare_feature_clone() {
   printf '%s\n' "${clone}"
 }
 
+# Wait for a handoff file. While waiting, an agent that sits idle for
+# IDLE_NUDGE seconds without writing the file has stopped early (lost the
+# prompt, crashed mid-task, asked a question nobody answers): send it its
+# task again, up to IDLE_NUDGE_MAX times, then mark the run idle for a person.
 wait_for_file() {
   local project_root="$1"
   local slug="$2"
   local agent="$3"
   local file="$4"
   local timeout_s="${5:-${BLOCK_WAIT}}"
-  local waited=0
+  local waited=0 idle_for=0 nudges=0 state="blocked:${agent}"
+  local name task
+  name="$(read_meta "${project_root}" "${slug}" "agent-${agent}")"
+  task="$(read_meta "${project_root}" "${slug}" "task-${agent}")"
   while [[ ! -f "${file}" ]]; do
-    set_status "${project_root}" "${slug}" "blocked:${agent}"
+    set_status "${project_root}" "${slug}" "${state}"
     if [[ "${timeout_s}" != "0" ]] && (( waited >= timeout_s )); then
       set_status "${project_root}" "${slug}" "failed:blocked:${agent}"
       die "expected file missing after block wait: ${file}"
     fi
+    if [[ -n "${name}" && -n "${task}" && "${IDLE_NUDGE}" != "0" ]] && (( waited % IDLE_POLL == 0 )); then
+      if [[ "$(herdr_agent_status_of "${name}")" == "idle" ]]; then
+        idle_for=$((idle_for + IDLE_POLL))
+      else
+        idle_for=0
+        state="blocked:${agent}"
+      fi
+      if (( idle_for >= IDLE_NUDGE )); then
+        idle_for=0
+        if (( nudges < IDLE_NUDGE_MAX )); then
+          nudges=$((nudges + 1))
+          append_log "${project_root}" "${slug}" "${agent} idle without ${file##*/}; nudge ${nudges}/${IDLE_NUDGE_MAX}"
+          herdr_agent_prompt_wait "${name}" "You stopped before finishing ${task}. Read and follow ${task} to the end. You are done only when ${file##*/} is written where the task says." 0 || true
+        elif [[ "${state}" != "blocked:${agent}:idle" ]]; then
+          state="blocked:${agent}:idle"
+          append_log "${project_root}" "${slug}" "${agent} still idle after ${IDLE_NUDGE_MAX} nudges; needs a person (ht still waits)"
+        fi
+      fi
+    fi
     sleep 1
     waited=$((waited + 1))
   done
+}
+
+# Prompt a role with its task file and remember the task for nudges.
+prompt_role() {
+  local project_root="$1" slug="$2" role="$3" task_rel="$4"
+  write_meta "${project_root}" "${slug}" "task-${role}" "${task_rel}"
+  prompt_agent "$(read_meta "${project_root}" "${slug}" "agent-${role}")" "${task_rel}" "$(role_timeout "${role}")"
 }
 
 check_adversarial_untouched() {
@@ -281,6 +314,7 @@ run_feature_pipeline() {
   local feature="$2"
   local slug="${3:-}"
   local branch="${4:-}"
+  local env_test_cmd="${TEST_CMD-}"
 
   load_config "${project_root}"
   require_cmd git jq herdr
@@ -297,6 +331,8 @@ run_feature_pipeline() {
   fi
 
   PROJECT_ROOT_FOR_RUN="${project_root}"
+  claim_driver "${project_root}" "${slug}"
+  remember_run_settings "${project_root}" "${slug}" "${env_test_cmd}"
   set_status "${project_root}" "${slug}" "running"
   append_log "${project_root}" "${slug}" "start feature: ${feature}"
   write_meta "${project_root}" "${slug}" "feature" "${feature}"
@@ -340,7 +376,7 @@ run_feature_pipeline() {
   p_name="$(read_meta "${project_root}" "${slug}" "agent-programmer")"
   v_name="$(read_meta "${project_root}" "${slug}" "agent-verifier")"
 
-  prompt_agent "${d_name}" ".herd/tasks/design.md" "$(role_timeout designer)"
+  prompt_role "${project_root}" "${slug}" designer ".herd/tasks/design.md"
   wait_for_file "${project_root}" "${slug}" "designer" "${clone}/${design_path}"
 
   if [[ "${DESIGN_APPROVAL}" == "1" ]]; then
@@ -470,10 +506,10 @@ feature_rounds() {
           ADV_DIR "${ADV_TEST_DIR}" \
           TEST_CMD "${TEST_CMD:-true}" \
           WORKSPACE_AGENTS "${workspace_rules}"
-        prompt_agent "${p_name}" ".herd/tasks/build-${round}.md" "$(role_timeout programmer)"
+        prompt_role "${project_root}" "${slug}" programmer ".herd/tasks/build-${round}.md"
       else
         set_status "${project_root}" "${slug}" "fixing:round-${round}"
-        prompt_agent "${p_name}" ".herd/tasks/fix-${round}.md" "$(role_timeout programmer)"
+        prompt_role "${project_root}" "${slug}" programmer ".herd/tasks/fix-${round}.md"
       fi
       append_log "${project_root}" "${slug}" "round ${round}: programmer prompted"
       stage="wait"
@@ -516,7 +552,7 @@ feature_rounds() {
         TEST_CMD "${TEST_CMD:-true}" \
         PR_URL "${pr_url:-https://example.invalid/pr-pending}" \
         WORKSPACE_AGENTS "${workspace_rules}"
-      prompt_agent "${v_name}" ".herd/tasks/verify-${round}.md" "$(role_timeout verifier)"
+      prompt_role "${project_root}" "${slug}" verifier ".herd/tasks/verify-${round}.md"
       append_log "${project_root}" "${slug}" "round ${round}: verifier prompted"
       stage="review"
     fi
@@ -618,26 +654,38 @@ resume_point() {
 # the schedule is rebuilt. With --detach the driver runs in its own session and
 # logs to the run directory, so closing the terminal does not stop the loop.
 cmd_resume() {
-  local slug="" detach=0
+  local slug="" detach=0 all=0
+  local env_test_cmd="${TEST_CMD-}"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --detach) detach=1; shift ;;
+      --all) all=1; shift ;;
       *) [[ -z "${slug}" ]] || die "unexpected argument: $1"; slug="$1"; shift ;;
     esac
   done
-  [[ -n "${slug}" ]] || die "usage: ht resume <slug> [--detach]"
+  if (( all == 1 )); then
+    [[ -z "${slug}" ]] || die "usage: ht resume --all"
+    load_config ""
+    require_cmd git jq herdr
+    cmd_resume_all
+    return 0
+  fi
+  [[ -n "${slug}" ]] || die "usage: ht resume <slug> [--detach] | ht resume --all"
   local project_root
   project_root="$(find_project_root)" || die "not inside a git project"
   load_config "${project_root}"
   require_cmd git jq herdr
 
+  if driver_alive "${project_root}" "${slug}"; then
+    die "${slug} already has a live driver (pid $(read_meta "${project_root}" "${slug}" "driver-pid"))"
+  fi
   if (( detach == 1 )); then
-    local logf
-    logf="$(ensure_run_dir "${project_root}" "${slug}")/log/driver.log"
-    (cd "${project_root}" && setsid nohup "${HERD_TEAM_ROOT}/bin/herd-team" resume "${slug}" >>"${logf}" 2>&1 </dev/null &)
-    info "resumed ${slug} in the background; log: ${logf}"
+    [[ -z "${env_test_cmd}" ]] || write_meta "${project_root}" "${slug}" "test-cmd" "${env_test_cmd}"
+    info "resumed ${slug} in the background; log: $(start_detached_driver "${project_root}" "${slug}")"
     return 0
   fi
+  claim_driver "${project_root}" "${slug}"
+  remember_run_settings "${project_root}" "${slug}" "${env_test_cmd}"
 
   local clone feature
   clone="$(read_meta "${project_root}" "${slug}" "clone")"
@@ -649,18 +697,33 @@ cmd_resume() {
   fi
   [[ -n "${feature}" ]] || die "cannot tell the feature for ${slug}"
 
-  local role name
+  PROJECT_ROOT_FOR_RUN="${project_root}"
+  local workspace_root="" workspace_rules=none
+  if workspace_root="$(find_workspace_root "${project_root}")" && [[ -f "${workspace_root}/AGENTS.md" ]]; then
+    workspace_rules="${workspace_root}/AGENTS.md"
+  fi
+
+  # Agents that are all gone (herdr restarted, machine rebooted) are started
+  # again in a new herdr workspace; their work is in the clone's handoff
+  # files. Some gone and some live is a mess a person should look at.
+  herdr agent list >/dev/null 2>&1 || die "herdr is not reachable"
+  local role name gone=0
   for role in designer programmer verifier; do
     name="$(read_meta "${project_root}" "${slug}" "agent-${role}")"
     [[ -n "${name}" ]] || die "no ${role} agent recorded for ${slug}"
-    [[ "$(herdr_agent_status_of "${name}")" != "unknown" ]] \
-      || die "agent ${name} is gone; start a new run with ht feature"
+    [[ "$(herdr_agent_status_of "${name}")" != "unknown" ]] || gone=$((gone + 1))
   done
-
-  PROJECT_ROOT_FOR_RUN="${project_root}"
-  local workspace_root workspace_rules=none
-  if workspace_root="$(find_workspace_root "${project_root}")" && [[ -f "${workspace_root}/AGENTS.md" ]]; then
-    workspace_rules="${workspace_root}/AGENTS.md"
+  if (( gone == 3 )); then
+    local label="${slug}" workspace_agents=""
+    if [[ -n "${workspace_root}" && -f "${workspace_root}/.herd-workspace.json" ]]; then
+      label="$(jq -r '.name' "${workspace_root}/.herd-workspace.json")/${slug}"
+    fi
+    [[ "${workspace_rules}" == "none" ]] || workspace_agents="${workspace_rules}"
+    append_log "${project_root}" "${slug}" "all agents gone; starting them again"
+    start_feature_agents "${clone}" "${slug}" "${label}" "${workspace_agents}"
+  elif (( gone > 0 )); then
+    set_status "${project_root}" "${slug}" "failed:agents-gone"
+    die "${gone} of 3 agents for ${slug} are gone; close the rest and run ht resume ${slug} again"
   fi
   local design_path="docs/design/${slug}.md"
   local point round stage
@@ -675,7 +738,7 @@ cmd_resume() {
   v_name="$(read_meta "${project_root}" "${slug}" "agent-verifier")"
   case "${stage}" in
     design)
-      prompt_agent "$(read_meta "${project_root}" "${slug}" "agent-designer")" ".herd/tasks/design.md" "$(role_timeout designer)"
+      prompt_role "${project_root}" "${slug}" designer ".herd/tasks/design.md"
       wait_for_file "${project_root}" "${slug}" "designer" "${clone}/${design_path}"
       round=1; stage="prompt"
       ;;
@@ -684,13 +747,13 @@ cmd_resume() {
       if [[ "$(herdr_agent_status_of "${p_name}")" == "idle" ]]; then
         local task=".herd/tasks/build-${round}.md"
         (( round > 1 )) && task=".herd/tasks/fix-${round}.md"
-        prompt_agent "${p_name}" "${task}" "$(role_timeout programmer)"
+        prompt_role "${project_root}" "${slug}" programmer "${task}"
       fi
       stage="wait"
       ;;
     verified)
       if [[ "$(herdr_agent_status_of "${v_name}")" == "idle" ]]; then
-        prompt_agent "${v_name}" ".herd/tasks/verify-${round}.md" "$(role_timeout verifier)"
+        prompt_role "${project_root}" "${slug}" verifier ".herd/tasks/verify-${round}.md"
       fi
       stage="review"
       ;;
@@ -762,13 +825,21 @@ cmd_clean() {
 cmd_status() {
   local project_root=""
   project_root="$(find_project_root 2>/dev/null || true)"
-  printf 'slug\tstatus\tpr\n'
+  printf 'slug\tstatus\tdriver\tpr\n'
   if [[ -n "${project_root}" && -d "${project_root}/.herd/runs" ]]; then
-    local dir slug
+    local dir slug status driver
     for dir in "${project_root}/.herd/runs"/*; do
       [[ -d "${dir}" ]] || continue
       slug="$(basename "${dir}")"
-      printf '%s\t%s\t%s\n' "${slug}" "$(get_status "${project_root}" "${slug}")" "$(get_pr_url "${project_root}" "${slug}")"
+      status="$(get_status "${project_root}" "${slug}")"
+      if driver_alive "${project_root}" "${slug}"; then
+        driver="pid $(read_meta "${project_root}" "${slug}" "driver-pid")"
+      elif run_is_terminal "${status}"; then
+        driver="-"
+      else
+        driver="DEAD (ht resume ${slug} --detach)"
+      fi
+      printf '%s\t%s\t%s\t%s\n' "${slug}" "${status}" "${driver}" "$(get_pr_url "${project_root}" "${slug}")"
     done
   fi
   if command -v herdr >/dev/null 2>&1; then

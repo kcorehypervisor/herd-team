@@ -436,6 +436,75 @@ test_resume_point() {
   pass "resume point from files"
 }
 
+test_idle_agent_is_nudged() {
+  setup_path
+  export HERD_FAKE_SCENARIO=sleepy
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && IDLE_NUDGE=1 IDLE_POLL=1 "${HT}" feature "sleepy coder")
+  assert_eq "$(cat "${proj}/.herd/runs/sleepy-coder/status")" "merged" "nudged run merges"
+  grep -q 'programmer idle without build-1.md; nudge 1/3' "${proj}/.herd/runs/sleepy-coder/log/events.log" \
+    || fail "idle programmer was not nudged"
+  grep -q 'You stopped before finishing .herd/tasks/build-1.md' "${HERD_FAKE_STATE}/prompts.log" \
+    || fail "nudge should name the task"
+  pass "idle agent without its handoff file is nudged"
+}
+
+test_one_driver_per_run() {
+  setup_path
+  export HERD_FAKE_SCENARIO=pass
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && "${HT}" feature "solo run")
+  local runs="${proj}/.herd/runs/solo-run"
+  [[ ! -f "${runs}/driver-pid" ]] || fail "driver-pid should be removed when the driver exits"
+  grep -qF "${proj}"$'\t'"solo-run" "${XDG_STATE_HOME}/herd-team/runs" || fail "run not registered"
+  # A live herd-team process owns the run: a second driver must refuse.
+  local fake
+  fake="$(mktemp -d)/herd-team-fake-driver"
+  printf 'sleep 30\n' >"${fake}"
+  bash "${fake}" &
+  local holder=$!
+  echo "${holder}" >"${runs}/driver-pid"
+  echo "blocked:programmer" >"${runs}/status"
+  if (cd "${proj}" && "${HT}" resume solo-run 2>/dev/null); then
+    kill "${holder}"; fail "second driver should refuse"
+  fi
+  (cd "${proj}" && "${HT}" status) | grep -q "pid ${holder}" || { kill "${holder}"; fail "status shows driver"; }
+  kill "${holder}"; wait "${holder}" 2>/dev/null || true
+  (cd "${proj}" && "${HT}" status) | grep -q 'DEAD' || fail "status should show a dead driver"
+  pass "one driver per run, and status shows a dead one"
+}
+
+test_resume_all_restarts_dead_drivers() {
+  setup_path
+  export HERD_FAKE_SCENARIO=fail-then-pass
+  local proj
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  if (cd "${proj}" && MAX_ROUNDS=1 TEST_CMD='echo kept-test-cmd' "${HT}" feature "watch me"); then
+    fail "round-1 FAIL with MAX_ROUNDS=1 should stop"
+  fi
+  local runs="${proj}/.herd/runs/watch-me"
+  assert_eq "$(cat "${runs}/test-cmd")" "echo kept-test-cmd" "TEST_CMD kept with the run"
+  # failed:* is terminal: resume --all leaves it alone.
+  (cd / && "${HT}" resume --all)
+  [[ ! -f "${runs}/log/driver.log" ]] || fail "terminal run should not be resumed"
+  echo "blocked:programmer" >"${runs}/status"
+  (cd / && MAX_ROUNDS=0 "${HT}" resume --all)
+  local i
+  for i in $(seq 1 50); do
+    [[ "$(cat "${runs}/status")" == "merged" ]] && break
+    sleep 0.2
+  done
+  assert_eq "$(cat "${runs}/status")" "merged" "watchdog-resumed run merges"
+  grep -q 'watchdog: driver gone' "${runs}/log/events.log" || fail "watchdog event"
+  grep -rq 'echo kept-test-cmd' "$(cat "${runs}/clone")/.herd/tasks/fix-2.md" || fail "resume should reuse the kept TEST_CMD"
+  pass "resume --all restarts unfinished runs with dead drivers"
+}
+
 main() {
   test_render_special_chars
   test_ws_new_idempotent
@@ -455,6 +524,9 @@ main() {
   test_missing_comments_line_reminds
   test_resume_after_driver_stops
   test_resume_point
+  test_idle_agent_is_nudged
+  test_one_driver_per_run
+  test_resume_all_restarts_dead_drivers
   test_certainty_human
   test_changes_requested
   test_import_local_bare
