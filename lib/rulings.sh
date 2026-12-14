@@ -56,6 +56,8 @@ consult_designer() {
   rel="$(rulings_rel "${kind}" "${round}")"
   task_rel=".herd/tasks/rule-${kind}-${round}.md"
   if [[ -f "${clone}/${rel}" ]] && grep -qx 'RULINGS: DONE' "${clone}/${rel}"; then
+    post_pr_note "${clone}" "${project_root}" "${slug}" "${clone}/${rel}" \
+      "herd-team designer ruling (${kind}, round ${round})" "commented-ruling-${kind}-${round}"
     return 0
   fi
   mkdir -p "${clone}/.herd/rulings"
