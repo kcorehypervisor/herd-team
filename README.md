@@ -103,12 +103,13 @@ The examples use `/home/user/dev`. Set `WORKSPACE_ROOT` in `team.conf` for anoth
 3. Each feature gets a `/mnt/data/tmp/herd-team/<timestamp>/<slug>` clone from current main. Pass `--branch health` when the description is a long sentence.
 4. Three herdr panes: designer → programmer → adversarial verifier.
 5. Progress is files under `.herd/`, never parsed from `agent read`.
-6. On `VERDICT: PASS` + `CERTAINTY: 100`, the script merges the PR (approval is best effort: GitHub refuses approval of your own PR). If GitHub refuses the merge, the PR is flagged for review.
-7. `VERDICT: PASS` with `CERTAINTY: HUMAN` flags the PR for review: status `blocked:human-review`, and a PR comment says why. ht keeps polling until the PR is merged, or a new change request comes in, which goes to the programmer as the next round.
-8. `VERDICT: FAIL` (whatever its CERTAINTY line) goes straight back to the programmer as `.herd/tasks/<timestamp>-fix-<round+1>.md`, then another review. `MAX_ROUNDS=0` (the default) means no cap; at a cap the PR is flagged for review instead. Each review is also posted as a PR comment.
+6. On `VERDICT: PASS` ht waits for the PR's CI checks (status `ci:waiting`). Failing checks go back to the programmer as the next round, with the failing log lines and a PR note; the verifier then reviews again. The same happens when checks fail later on a PR flagged for review, once per head commit. A repo with no checks after `CI_START_GRACE` seconds counts as passing; `CI_GATE=0` turns the gate off.
+7. With green checks and `CERTAINTY: 100`, the script merges the PR (approval is best effort: GitHub refuses approval of your own PR). If GitHub refuses the merge, the PR is flagged for review.
+8. `VERDICT: PASS` with `CERTAINTY: HUMAN` flags the PR for review: status `blocked:human-review`, and a PR comment says why. ht keeps polling until the PR is merged, or a new change request comes in, which goes to the programmer as the next round.
+9. `VERDICT: FAIL` (whatever its CERTAINTY line) goes straight back to the programmer as `.herd/tasks/<timestamp>-fix-<round+1>.md`, then another review. `MAX_ROUNDS=0` (the default) means no cap; at a cap the PR is flagged for review instead. Each review is also posted as a PR comment.
 
 A run ends only when its PR is merged (or it passed with no PR), or when you run `ht stop <slug>`. Nothing else stops the loop: see [Unattended recovery](#unattended-recovery).
-9. Dependent features wait until the dependency is on `main`, rebase, and continue.
+10. Dependent features wait until the dependency is on `main`, rebase, and continue.
 
 ## Agent architecture
 
@@ -209,7 +210,7 @@ Task files ht writes for the agents are `.herd/tasks/<timestamp>-<name>.md`, wit
 
 ## Status values
 
-`running`, `fixing:round-<n>`, `ruling:<build|review>-<n>`, `blocked:<agent>`, `blocked:<agent>:idle` (nudged `IDLE_NUDGE_MAX` times and still idle), `blocked:design-approval`, `blocked:needs-merge:<dep>`, `blocked:human-review`, `passed`, `pr-open`, `merged`, `stopped` (by `ht stop`), `failed:<reason>` (only a start that cannot begin, such as a rebase conflict in an old clone, or an explicit `BLOCK_WAIT` timeout)
+`running`, `fixing:round-<n>`, `ci:waiting`, `ruling:<build|review>-<n>`, `blocked:<agent>`, `blocked:<agent>:idle` (nudged `IDLE_NUDGE_MAX` times and still idle), `blocked:design-approval`, `blocked:needs-merge:<dep>`, `blocked:human-review`, `passed`, `pr-open`, `merged`, `stopped` (by `ht stop`), `failed:<reason>` (only a start that cannot begin, such as a rebase conflict in an old clone, or an explicit `BLOCK_WAIT` timeout)
 
 ## Config
 

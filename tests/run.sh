@@ -651,6 +651,44 @@ test_merge_without_self_approval() {
   pass "GitHub refusing self-approval still merges"
 }
 
+test_ci_failure_goes_to_programmer() {
+  setup_path
+  export HERD_FAKE_SCENARIO=pass HERD_FAKE_CI=pending,fail
+  local proj runs fix
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && "${HT}" feature "ci gate") || fail "a CI failure must not stop the loop"
+  runs="${proj}/.herd/runs/ci-gate"
+  assert_eq "$(cat "${runs}/status")" "merged" "merged after the CI fix round"
+  fix="$(task_file "$(cat "${runs}/clone")" fix-2)"
+  [[ -n "${fix}" ]] || fail "no fix-2 task for the CI failure"
+  grep -q 'CI checks failed' "${fix}" || fail "fix task lacks the CI report"
+  grep -q 'ci_only_test ... FAILED' "${fix}" || fail "fix task lacks the failing log line"
+  grep -q 'CI failed, back to the programmer' "${HERD_FAKE_GH_STATE}/commands.log" || fail "CI note not posted"
+  pass "failing CI checks go back to the programmer, then the PR merges"
+}
+
+test_ci_failure_while_flagged() {
+  setup_path
+  # PASS with HUMAN certainty: CI passes at first, so the PR is flagged;
+  # then it fails on the head commit and goes back to the programmer once.
+  export HERD_FAKE_SCENARIO=human HERD_FAKE_CI=pass,fail,fail,fail
+  local proj runs
+  proj="$(mktemp -d)/proj"
+  make_project "${proj}"
+  (cd "${proj}" && timeout 30 "${HT}" feature "ci flagged" >/dev/null 2>&1) &
+  runs="${proj}/.herd/runs/ci-flagged"
+  local i
+  for i in $(seq 1 25); do
+    [[ -n "$(task_file "$(cat "${runs}/clone" 2>/dev/null || echo /nonexistent)" fix-2 2>/dev/null)" ]] && break
+    sleep 1
+  done
+  [[ -n "$(task_file "$(cat "${runs}/clone")" fix-2)" ]] || fail "flagged PR with failing CI did not start a round"
+  grep -q 'round 1: CI failed' "${runs}/log/events.log" || fail "CI failure not logged"
+  wait
+  pass "CI failing on a flagged PR starts a fix round"
+}
+
 test_supervisor_restarts_driver() {
   setup_path
   export HERD_FAKE_SCENARIO=fail-then-pass
@@ -734,6 +772,8 @@ main() {
   test_task_files_are_timestamped
   test_progress_is_not_stuck
   test_merge_without_self_approval
+  test_ci_failure_goes_to_programmer
+  test_ci_failure_while_flagged
   test_supervisor_restarts_driver
   test_foreground_driver_hands_off
   test_stop_ends_a_run

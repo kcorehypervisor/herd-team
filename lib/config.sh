@@ -60,6 +60,13 @@ herd_team_set_defaults() {
   # doubling up to the max.
   SUPERVISE_BACKOFF="${SUPERVISE_BACKOFF:-30}"
   SUPERVISE_BACKOFF_MAX="${SUPERVISE_BACKOFF_MAX:-600}"
+  # A PASS waits for the PR's checks; failing checks go back to the
+  # programmer with the failing log lines. A repo with no checks after
+  # CI_START_GRACE seconds counts as passing. 0 turns the gate off.
+  CI_GATE="${CI_GATE:-1}"
+  CI_POLL_INTERVAL="${CI_POLL_INTERVAL:-30}"
+  CI_START_GRACE="${CI_START_GRACE:-180}"
+  CI_LOG_LINES="${CI_LOG_LINES:-80}"
 }
 
 load_conf_file() {
@@ -84,6 +91,7 @@ load_config() {
   local env_test_cmd="${TEST_CMD-}"
   local env_stuck_rounds="${STUCK_ROUNDS-}" env_fresh="${FRESH_SESSION_PER_ROUND-}"
   local env_backoff="${SUPERVISE_BACKOFF-}" env_backoff_max="${SUPERVISE_BACKOFF_MAX-}"
+  local env_ci_gate="${CI_GATE-}" env_ci_poll="${CI_POLL_INTERVAL-}" env_ci_grace="${CI_START_GRACE-}"
   local env_idle_nudge="${IDLE_NUDGE-}" env_idle_nudge_max="${IDLE_NUDGE_MAX-}" env_idle_poll="${IDLE_POLL-}"
 
   herd_team_set_defaults
@@ -107,6 +115,9 @@ load_config() {
   [[ -n "${env_fresh}" ]] && FRESH_SESSION_PER_ROUND="${env_fresh}"
   [[ -n "${env_backoff}" ]] && SUPERVISE_BACKOFF="${env_backoff}"
   [[ -n "${env_backoff_max}" ]] && SUPERVISE_BACKOFF_MAX="${env_backoff_max}"
+  [[ -n "${env_ci_gate}" ]] && CI_GATE="${env_ci_gate}"
+  [[ -n "${env_ci_poll}" ]] && CI_POLL_INTERVAL="${env_ci_poll}"
+  [[ -n "${env_ci_grace}" ]] && CI_START_GRACE="${env_ci_grace}"
 
   if [[ "${PROGRAMMER_KIND}" == "${VERIFIER_KIND}" && "${PROGRAMMER_MODEL}" == "${VERIFIER_MODEL}" && "${PROGRAMMER_ARGS}" == "${VERIFIER_ARGS}" ]]; then
     die "programmer and verifier must differ (kind/model/args)"

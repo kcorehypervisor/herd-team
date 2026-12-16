@@ -255,7 +255,8 @@ flag_for_review() {
 # change requests stay on the PR, so only new ones count.
 await_human_review() {
   local clone="$1" project_root="$2" slug="$3" feature="$4" design_path="$5" workspace_rules="$6" round="$7"
-  local url state count seen comments
+  local url state count seen comments sha report
+  report="$(run_dir "${project_root}" "${slug}")/ci-report.md"
   while true; do
     url="$(resolve_pr_url "${clone}" "${project_root}" "${slug}")"
     if [[ -z "${url}" && "${OPEN_PR}" == "1" ]]; then
@@ -277,6 +278,15 @@ await_human_review() {
           "${comments}"$'\n'"Human requested changes on ${url}" "${workspace_rules}"
         append_log "${project_root}" "${slug}" "round ${round}: changes requested on ${url}"
         return 1
+      fi
+      # Checks that fail on the head commit go back to the programmer, once
+      # per commit.
+      if [[ "${CI_GATE}" == "1" && "$(ci_state "${url}" "${report}")" == "fail" ]]; then
+        sha="$(gh pr view "${url}" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
+        if [[ "${sha}" != "$(read_meta "${project_root}" "${slug}" "ci-handled-sha")" ]]; then
+          ci_fix_round "${clone}" "${project_root}" "${slug}" "${feature}" "$((round + 1))" "${design_path}" "${workspace_rules}" "${report}"
+          return 1
+        fi
       fi
     fi
     sleep "${HUMAN_REVIEW_POLL_INTERVAL}"
@@ -746,6 +756,14 @@ feature_rounds() {
 
     if [[ "${verdict}" == "VERDICT: PASS" ]]; then
       open_or_update_pr "${clone}" "${project_root}" "${slug}" "${feature}" "${review}" >/dev/null || true
+      local ci_report
+      ci_report="$(run_dir "${project_root}" "${slug}")/ci-report.md"
+      if ! wait_for_ci "${project_root}" "${slug}" "$(get_pr_url "${project_root}" "${slug}")" "${ci_report}"; then
+        round=$((round + 1))
+        ci_fix_round "${clone}" "${project_root}" "${slug}" "${feature}" "${round}" "${design_path}" "${workspace_rules}" "${ci_report}"
+        stage="prompt"
+        continue
+      fi
       FLAG_REASON="The verifier passed with ${certainty#CERTAINTY: } certainty and asks for a person."
       if maybe_merge_pr "${project_root}" "${slug}" "${review}"; then
         return 0

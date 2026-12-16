@@ -15,7 +15,8 @@ emit_pr_json() {
     reviews='[]'
   fi
   jq -n --arg s "${state}" --arg url "${url}" --argjson reviews "${reviews}" \
-    '{state:$s,url:$url,number:1,reviews:$reviews}'
+    --arg sha "$(cat "${STATE_DIR}/head-sha" 2>/dev/null || echo sha1)" \
+    '{state:$s,url:$url,number:1,reviews:$reviews,headRefOid:$sha}'
 }
 
 apply_jq_if_requested() {
@@ -59,6 +60,19 @@ case "${1:-}" in
         fi
         echo "ok" >>"${STATE_DIR}/reviews.log"
         ;;
+      checks)
+        # HERD_FAKE_CI is a comma list of states, one per call (pending,
+        # fail, pass, none); past its end the checks pass.
+        n="$(cat "${STATE_DIR}/checks-calls" 2>/dev/null || echo 0)"
+        echo "$((n + 1))" >"${STATE_DIR}/checks-calls"
+        IFS=, read -r -a seq <<<"${HERD_FAKE_CI:-}"
+        st="${seq[n]:-pass}"
+        case "${st}" in
+          none) echo '[]' ;;
+          *) jq -cn --arg b "${st}" \
+               '[{name:"build",bucket:$b,link:"https://github.com/example/repo/actions/runs/7/job/42"},{name:"lint",bucket:"pass",link:"x"}]' ;;
+        esac
+        ;;
       merge)
         echo "MERGED" >"${STATE_DIR}/pr-state"
         ;;
@@ -74,6 +88,9 @@ case "${1:-}" in
         exit 1
         ;;
     esac
+    ;;
+  run)
+    printf 'build\tUNKNOWN STEP\t2026-12-14T19:50:58.2614026Z        > test ci_only_test ... FAILED\n'
     ;;
   api)
     echo '[]'
