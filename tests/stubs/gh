@@ -90,6 +90,7 @@ case "${1:-}" in
     esac
     ;;
   run)
+    printf 'build\tUNKNOWN STEP\t2026-12-14T19:50:40.1Z   Compiling thiserror v2.0.21\n'
     printf 'build\tUNKNOWN STEP\t2026-12-14T19:50:58.2614026Z        > test ci_only_test ... FAILED\n'
     ;;
   api)

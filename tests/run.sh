@@ -664,6 +664,7 @@ test_ci_failure_goes_to_programmer() {
   [[ -n "${fix}" ]] || fail "no fix-2 task for the CI failure"
   grep -q 'CI checks failed' "${fix}" || fail "fix task lacks the CI report"
   grep -q 'ci_only_test ... FAILED' "${fix}" || fail "fix task lacks the failing log line"
+  if grep -q 'Compiling thiserror' "${fix}"; then fail "CI report kept build noise"; fi
   grep -q 'CI failed, back to the programmer' "${HERD_FAKE_GH_STATE}/commands.log" || fail "CI note not posted"
   pass "failing CI checks go back to the programmer, then the PR merges"
 }

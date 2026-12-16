@@ -33,7 +33,8 @@ ci_state() {
       if [[ -n "${job}" ]]; then
         gh run view --job "${job}" --log-failed 2>/dev/null \
           | cut -f3- | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //' \
-          | grep -iE -B2 -A4 'error|failed|panicked|assert' | grep -vE 'useradd warning|copying path' \
+          | grep -E -B2 -A6 '(^|[^A-Za-z_])(error(\[E[0-9]+\])?:|Error:|FAILED|FAIL:|panicked|assertion|Traceback)' \
+          | grep -vE 'useradd warning|copying path|^ *(Downloaded|Compiling|Checking) ' \
           | head -n "${CI_LOG_LINES}" || true
       fi
       printf '```\n'
