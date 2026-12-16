@@ -20,6 +20,12 @@ source "${ROOT}/lib/plan.sh"
 # shellcheck disable=SC1091
 source "${ROOT}/lib/feature.sh"
 # shellcheck disable=SC1091
+source "${ROOT}/lib/driver.sh"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/rulings.sh"
+# shellcheck disable=SC1091
+source "${ROOT}/lib/ci.sh"
+# shellcheck disable=SC1091
 source "${ROOT}/lib/workspace.sh"
 # shellcheck disable=SC1091
 source "${ROOT}/lib/project.sh"
@@ -36,6 +42,10 @@ Usage:
   ht ws <new|adopt|sync|open|list|status> ...
   ht project <new|import|adopt|upgrade> ...
   ht feature "<description>" [--branch name]
+  ht resume <slug> [--detach]
+  ht resume --all              (restart every unfinished run whose driver died)
+  ht watchdog <install|uninstall|status>
+  ht stop <slug>               (the only way to end an unfinished run)
   ht coordinate "<goal>"
   ht status
   ht clean <slug>
@@ -69,6 +79,10 @@ main() {
     ws) cmd_ws "$@" ;;
     project) cmd_project "$@" ;;
     feature) cmd_feature "$@" ;;
+    resume) cmd_resume "$@" ;;
+    watchdog) cmd_watchdog "$@" ;;
+    drive) cmd_drive "$@" ;;
+    stop) cmd_stop "$@" ;;
     coordinate) cmd_coordinate "$@" ;;
     status) cmd_status "$@" ;;
     clean) cmd_clean "$@" ;;

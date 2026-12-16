@@ -89,7 +89,13 @@ Default settled set without `--until`: `idle`, `done`, `blocked`.
 
 If already blocked: `agent_blocked` without sending input.  
 After a non-working start, `--wait` needs observed `working` or `blocked`
-within 5000 ms or returns `agent_prompt_stalled`.
+within 5000 ms or returns `agent_prompt_stalled`. A caller timeout that
+expires first returns `timeout`.
+
+herd-team passes `--until working` (also `blocked`, `idle`, `done`) with a
+15s timeout. Waiting for idle until the role timeout aborts `ht` while the
+programmer is still working, and the verifier is never prompted. The handoff
+file is the completion signal.
 
 Success `result.type`: `agent_prompted` → `.result.agent`
 

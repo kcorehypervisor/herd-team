@@ -102,18 +102,43 @@ case "${1:-}" in
         # Simulate agent by writing expected files based on task path in prompt
         if [[ -n "${clone}" && -d "${clone}" ]]; then
           case "${text}" in
+            /new|/clear)
+              echo "${target} ${text}" >>"${STATE_DIR}/sessions.log"
+              ;;
+            *rule-*.md*)
+              kr="$(printf '%s' "${text}" | sed -n 's/.*rule-\([a-z]*-[0-9]\+\)\.md.*/\1/p')"
+              mkdir -p "${clone}/.herd/rulings"
+              design="$(ls "${clone}"/docs/design/*.md | head -1)"
+              echo "Ruling ${kr}: perf events stay on x86." >>"${design}"
+              git -C "${clone}" add -A docs/design 2>/dev/null || true
+              git -C "${clone}" commit -m "docs(design): ruling ${kr}" 2>/dev/null || true
+              printf 'Point: stuck\nCHANGE: design updated\nRULINGS: DONE\n' >"${clone}/.herd/rulings/${kr}.md"
+              echo "ruled ${kr}" >>"${STATE_DIR}/rulings.log"
+              ;;
             *design.md*)
               slug="$(basename "$(dirname "$(dirname "${clone}")")" 2>/dev/null || true)"
               # slug from feat branch or from docs path in task
-              if [[ -f "${clone}/.herd/tasks/design.md" ]]; then
-                slug="$(sed -n 's/^Slug: //p' "${clone}/.herd/tasks/design.md" | head -1)"
+              task="$(ls "${clone}"/.herd/tasks/*design.md 2>/dev/null | tail -1)"
+              if [[ -n "${task}" ]]; then
+                slug="$(sed -n 's/^Slug: //p' "${task}" | head -1)"
               fi
               mkdir -p "${clone}/docs/design"
               printf '# Design for %s\n\nGoals: demo\n' "${slug}" >"${clone}/docs/design/${slug}.md"
               git -C "${clone}" add "docs/design/${slug}.md" 2>/dev/null || true
               git -C "${clone}" commit -m "docs: design ${slug}" 2>/dev/null || true
               ;;
+            *"does not end with the line COMMENTS: FULFILLED"*)
+              round="$(printf '%s' "${text}" | sed -n 's/.*build-\([0-9]\+\).*/\1/p')"
+              echo "COMMENTS: FULFILLED" >>"${clone}/.herd/build-${round}.md"
+              echo "reminded ${round}" >>"${STATE_DIR}/reminders.log"
+              ;;
             *build-*.md*|*fix-*.md*)
+              if [[ "${scenario}" == "sleepy" && ! -f "${STATE_DIR}/slept" ]]; then
+                # The programmer goes idle without doing anything, once.
+                touch "${STATE_DIR}/slept"
+                json_ok "{\"id\":\"cli:agent:prompt\",\"result\":{\"type\":\"agent_prompted\"}}"
+                exit 0
+              fi
               round="$(printf '%s' "${text}" | sed -n 's/.*build-\([0-9]\+\).*/\1/p; t; s/.*fix-\([0-9]\+\).*/\1/p')"
               [[ -n "${round}" ]] || round=1
               mkdir -p "${clone}/src" "${clone}/.herd"
@@ -128,7 +153,10 @@ case "${1:-}" in
                 echo "changes: round ${round}"
                 echo "test: true"
                 echo "result: ok"
-                if [[ "${text}" == *fix-* ]]; then
+                if [[ "${scenario}" == "design-question" ]]; then
+                  echo "DESIGN-QUESTION: 2.4: PERF_EVENTS is forced on x86. Proposal: block perf_event_open"
+                fi
+                if [[ "${text}" == *fix-* && "${scenario}" != "forget-comments" ]]; then
                   echo "COMMENTS: FULFILLED"
                 fi
               } >"${clone}/.herd/build-${round}.md"
@@ -136,9 +164,17 @@ case "${1:-}" in
             *verify-*.md*)
               round="$(printf '%s' "${text}" | sed -n 's/.*verify-\([0-9]\+\).*/\1/p')"
               [[ -n "${round}" ]] || round=1
+              vtask="$(ls "${clone}"/.herd/tasks/*verify-"${round}".md 2>/dev/null | tail -1)"
+              if [[ -n "${HERD_FAKE_VERIFY_SKIP_ONCE:-}" && ! -f "${STATE_DIR}/verify-skipped" ]]; then
+                # The verifier misses its first prompt and stays idle.
+                touch "${STATE_DIR}/verify-skipped"
+                round=skip
+              fi
               mkdir -p "${clone}/.herd/reviews" "${clone}/tests/adversarial"
+              [[ "${round}" == skip ]] && scenario=skip
               case "${scenario}" in
-                fail-then-pass)
+                skip) : ;;
+                fail-then-pass|forget-comments)
                   if [[ "${round}" == "1" ]]; then
                     echo 'failing' >"${clone}/tests/adversarial/r1.sh"
                     git -C "${clone}" add tests/adversarial/r1.sh
@@ -146,6 +182,29 @@ case "${1:-}" in
                     printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nfinding: broken\n' >"${clone}/.herd/reviews/round-${round}.md"
                   else
                     printf 'VERDICT: PASS\nCERTAINTY: 100\nok\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  fi
+                  ;;
+                design-question)
+                  if grep -q 'rulings/build-1.md' "${vtask}"; then
+                    printf 'VERDICT: PASS\nCERTAINTY: 100\nok per ruling\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  else
+                    printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nno ruling\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  fi
+                  ;;
+                progress)
+                  # test_e2e fails every round for a new reason while another
+                  # finding is fixed each round; passes in round 4.
+                  if [[ "${round}" -ge 4 ]]; then
+                    printf 'VERDICT: PASS\nCERTAINTY: 100\nok\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  else
+                    printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nProved by: t.py::T::test_e2e\nProved by: t.py::T::test_r%s\n' "${round}" >"${clone}/.herd/reviews/round-${round}.md"
+                  fi
+                  ;;
+                stuck|stuck-forever)
+                  if [[ "${scenario}" == "stuck" ]] && ls "${clone}"/.herd/rulings/review-*.md >/dev/null 2>&1; then
+                    printf 'VERDICT: PASS\nCERTAINTY: 100\nok per ruling\n' >"${clone}/.herd/reviews/round-${round}.md"
+                  else
+                    printf 'VERDICT: FAIL\nCERTAINTY: HUMAN\nProved by: tests/adversarial/t.py::T::test_never\n' >"${clone}/.herd/reviews/round-${round}.md"
                   fi
                   ;;
                 never-pass)
@@ -157,8 +216,8 @@ case "${1:-}" in
                 human)
                   printf 'VERDICT: PASS\nCERTAINTY: HUMAN\nneeds eyes\n' >"${clone}/.herd/reviews/round-${round}.md"
                   # leave PR url as last line of a fake readback file
-                  if [[ -f "${clone}/.herd/tasks/verify-${round}.md" ]]; then
-                    url="$(sed -n 's/^Pull request: //p' "${clone}/.herd/tasks/verify-${round}.md" | head -1)"
+                  if [[ -f "${vtask}" ]]; then
+                    url="$(sed -n 's/^Pull request: //p' "${vtask}" | head -1)"
                     printf '%s\n' "${url}" >>"${clone}/.herd/reviews/round-${round}.md"
                   fi
                   ;;
@@ -195,7 +254,21 @@ JSON
         json_ok "{\"id\":\"cli:agent:prompt\",\"result\":{\"type\":\"agent_prompted\",\"agent\":{\"name\":\"${target}\",\"pane_id\":\"w1:p1\",\"terminal_id\":\"t1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"focused\":false,\"agent_status\":\"idle\",\"revision\":1}}}"
         ;;
       list)
+        # herdr down once: the first agent list fails.
+        if [[ -n "${HERD_FAKE_HERDR_DOWN_ONCE:-}" && ! -f "${STATE_DIR}/herdr-was-down" ]]; then
+          touch "${STATE_DIR}/herdr-was-down"
+          echo 'herdr: connection refused' >&2
+          exit 1
+        fi
         json_ok '{"id":"cli:agent:list","result":{"type":"agent_list","agents":[]}}'
+        ;;
+      get)
+        if grep -qx "${3}" "${STATE_DIR}/agents.log" 2>/dev/null; then
+          json_ok "{\"id\":\"cli:agent:get\",\"result\":{\"type\":\"agent_info\",\"agent\":{\"name\":\"${3}\",\"agent_status\":\"idle\"}}}"
+        else
+          echo '{"error":{"code":"agent_not_found"}}' >&2
+          exit 1
+        fi
         ;;
       wait)
         json_ok "{\"id\":\"cli:agent:wait\",\"result\":{\"type\":\"agent_info\",\"agent\":{\"name\":\"${3}\",\"pane_id\":\"w1:p1\",\"terminal_id\":\"t1\",\"workspace_id\":\"w1\",\"tab_id\":\"w1:t1\",\"focused\":false,\"agent_status\":\"idle\",\"revision\":1}}}"

@@ -16,3 +16,4 @@ Rules:
 - `CERTAINTY: 100` only with `VERDICT: PASS`, and only when you are certain the change is correct.
 - If certainty is not 100, use `CERTAINTY: HUMAN` and leave the pull request HTTPS URL alone on the last visible line of the terminal so a human can click it.
 - Rule on the programmer's disputes in the review body.
+- Designer rulings (`.herd/rulings/*.md`) change the design. Update or remove your own test when a ruling changed what it tests; never fail the programmer for following a ruling.

@@ -20,6 +20,10 @@ set_status() {
   local status="$3"
   local dir
   dir="$(ensure_run_dir "${project_root}" "${slug}")"
+  # Wait loops call this every second. Log a status only when it changes.
+  if [[ -f "${dir}/status" && "$(cat "${dir}/status")" == "${status}" ]]; then
+    return 0
+  fi
   printf '%s\n' "${status}" >"${dir}/status"
   printf '%s %s\n' "$(date -Iseconds)" "${status}" >>"${dir}/log/events.log"
 }
